@@ -339,24 +339,69 @@ dimension). The backend's validation at launch time is authoritative.
 function max_num_groups end
 
 """
-    sub_group_size(backend)::Int
+    sub_group_sizes(backend)::Tuple{Vararg{Int}}
 
-The sub-group width of kernels compiled for the active device of `backend`.
+The sub-group widths a kernel can request on the active device of `backend`: distinct
+integers in `1:64`, so that [`sub_group_ballot`](@ref) covers every lane. The backend suggests
+the first one; the order of the others is unspecified.
 
-Kernels compiled by [`kernel_function`](@ref) execute with exactly this width: on the device,
-[`get_max_sub_group_size`](@ref) returns it, and full sub-groups have this many work-items.
-Host code can rely on it, e.g. to pick a `Val(N)` for a warp-level reduction.
+An empty tuple means that no width can be requested. It is empty whenever
+[`supports_subgroups`](@ref) returns `false`, and can also be empty on devices that support
+sub-groups but can't guarantee a width.
+
+A kernel compiled with `sub_group_size = W` runs at exactly that width:
+[`get_max_sub_group_size`](@ref) returns `W`, full sub-groups have `W` work-items, and the
+layout of [`supports_linear_subgroups`](@ref) is relative to `W`.
+
+Without a request, the backend chooses a width for each launch. All work-items of that launch
+observe the same width. It can differ between launches of the same kernel, and doesn't have to
+be in this tuple.
+
+Request a width if the host needs to know it, e.g. to size local memory or to pass a `Val(W)`
+to a reduction. This example prefers 16, and otherwise takes the backend's suggestion:
+
+```julia
+sizes = KI.sub_group_sizes(backend)
+if isempty(sizes)
+    KI.@launch backend workgroupsize=64 generic_reduce_kernel(out, a)
+else
+    W = 16 in sizes ? 16 : first(sizes)
+    KI.@launch backend workgroupsize=4W sub_group_size=W reduce_kernel(out, a, Val(W))
+end
+```
+
+See [`kernel_function`](@ref) for how requests are validated.
 
 !!! note
-    Backend implementations **must** implement this if [`supports_subgroups`](@ref) returns
-    `true`:
+    Backend implementations that let kernels request a width **must** implement:
     ```
-    sub_group_size(backend::NewBackend)::Int
+    sub_group_sizes(backend::NewBackend)::Tuple{Vararg{Int}}
     ```
-    A backend that cannot guarantee the width for every kernel has to report
-    `supports_subgroups(backend) = false`.
+    The fallback returns `()`.
+
+!!! compat "KernelInterface 0.5"
+    This function, and the `sub_group_size` keyword of `kernel_function`, require at least
+    KernelInterface v0.5.
 """
-function sub_group_size end
+sub_group_sizes(::Backend) = ()
+
+"""
+    sub_group_size(backend)
+
+Up to KernelInterface 0.4, this returned the sub-group width of every kernel compiled for
+`backend`. Since 0.5 it throws an error, and it will be removed in 1.0.
+
+Choose a width from [`sub_group_sizes`](@ref) and request it with [`kernel_function`](@ref),
+or read the width on the device with [`get_max_sub_group_size`](@ref).
+"""
+function sub_group_size(::Backend)
+    error(
+        "KernelInterface 0.5 removed `KI.sub_group_size(backend)`. Choose a width `W` from " *
+            "`KI.sub_group_sizes(backend)` and pass `sub_group_size = W` to `KI.kernel_function` " *
+            "or `KI.@launch`. If only the kernel needs the width, use " *
+            "`KI.get_max_sub_group_size()` on the device."
+    )
+end
 
 """
     multiprocessor_count(backend)::Int
@@ -405,6 +450,10 @@ pointers to.
 
 Keyword arguments:
 - `name`: override the name that the kernel will have in the generated code.
+- `sub_group_size`: the sub-group width to request, one of
+  [`sub_group_sizes(backend)`](@ref sub_group_sizes); other widths throw an `ArgumentError`.
+  `nothing`, the default, requests none. Compiling a particular kernel can still fail at an
+  offered width.
 
 Other keyword arguments are backend-specific compiler options (e.g. `maxthreads` for
 CUDA.jl); backends throw an error for options they don't support.
@@ -424,8 +473,11 @@ launch.
     every launch, as it does for the arguments.
 
     The returned `Kernel` stores `backend` itself (not a new default backend), so that
-    options it carries apply to the launch. Kernels must execute with sub-group width
-    [`sub_group_size(backend)`](@ref sub_group_size) if the backend supports sub-groups.
+    options it carries apply to the launch.
+
+    Every backend **must** accept the `sub_group_size` keyword, even if it offers no widths,
+    and validate it: callers reach this method directly. If it can't compile the kernel at
+    the requested width, it must throw rather than fall back to another one.
 
     Launching a kernel after [`device!`](@ref) switched to a device other than the one it
     was compiled for must either work, or throw an error: it may never run on the wrong
@@ -457,7 +509,8 @@ Other keyword arguments:
 - `launch`: whether to launch the kernel, defaults to `true`. With `launch=false`, the
   kernel is only compiled and returned, and the launch keywords can't be used: launch it by
   calling it with the arguments and the launch keywords.
-- `name` and any other keyword are passed to [`kernel_function`](@ref) as compiler options.
+- `name`, `sub_group_size` and any other keyword are passed to [`kernel_function`](@ref)
+  as compiler options.
 
 Launch options specific to a backend (such as a CUDA stream) can't be passed to
 `@launch`; use `launch=false` and pass them when calling the kernel.
