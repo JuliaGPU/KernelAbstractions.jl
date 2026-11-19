@@ -1,5 +1,13 @@
 import MacroTools: splitdef, combinedef, isexpr, postwalk
 
+# The size a kernel is constructed with, as a type parameter
+constructor_size(size::_Size) = size
+constructor_size(size) = StaticSize(size)
+
+# Whether `value` is what the global `name` of `mod` is bound to
+is_global_binding(mod::Module, name::Symbol, @nospecialize(value)) =
+    isdefined(mod, name) && getglobal(mod, name) === value
+
 function find_return(stmt)
     result = Ref(false)
     postwalk(stmt) do expr
@@ -89,17 +97,21 @@ function __kernel(expr, __source__::LineNumberNode, __module__::Module, force_in
         push!(queries, :($gpu_name(::$CollectivesQuery) = true))
     end
 
-    # create constructor functions
-    _name = Symbol(:_, name)
+    # create constructor functions. they share a single keyword body: a local function with
+    # several would box them. functions and types are interpolated so that the caller's
+    # bindings can't shadow them.
+    #
+    # only a global kernel skips them after its first method: the methods of a local function
+    # are all defined up front, the last ones replacing the others, so the keyword body those
+    # call has to be assigned too.
+    defined = name isa Symbol ?
+        :(@isdefined($name) && $is_global_binding($__module__, $(QuoteNode(name)), $name)) : false
     constructors = quote
-        if $(name isa Symbol ? :(!@isdefined($name)) : true)
-            function $_name(dev::Dev, sz::S, range::NDRange) where {Dev, S <: $_Size, NDRange <: $_Size}
-                return $construct(dev, sz, range, $gpu_name)
-            end
-            Core.@__doc__ $name(dev) = $_name(dev, $DynamicSize(), $DynamicSize())
-            $name(dev, size) = $_name(dev, $StaticSize(size), $DynamicSize())
-            $name(dev, size, range) = $_name(dev, $StaticSize(size), $StaticSize(range))
-            $name(dev, size::$_Size, range::$_Size) = $_name(dev, size, range)
+        if !$defined
+            Core.@__doc__ $name(
+                dev, size = $DynamicSize(), range = $DynamicSize();
+                sub_group_size::$Union{$Nothing, $Integer} = nothing
+            ) = $construct(dev, $constructor_size(size), $constructor_size(range), $gpu_name; sub_group_size)
             $(queries...)
         end
     end

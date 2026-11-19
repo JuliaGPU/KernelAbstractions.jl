@@ -239,7 +239,8 @@ sub-groups of 8, 16 or 32 work-items. A narrower sub-group can leave more regist
 work-item and avoid spills, while a wider one can be faster for kernels that do little work
 per work-item.
 
-See [`sub_group_sizes`](@ref) for the guarantee and an example.
+See [`sub_group_sizes`](@ref) for the guarantee and an example, and
+[Launching kernels](@ref) for how a `@kernel` requests a width.
 
 !!! note "Kernel languages"
     The sub-group functions are meant for kernels written against KernelInterface, and for
