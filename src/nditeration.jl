@@ -27,8 +27,7 @@ axis_offset(r::AbstractUnitRange) = first(r) - 1
     extents(ndrange)
 
 Number of indices along each axis of `ndrange`, given as a tuple of extents and/or ranges,
-a `CartesianIndices`, a single range, or an integer. Extend it for an `ndrange` of your own type
-launched without a workgroup size, see [`NDRange`](@ref).
+a `CartesianIndices`, a single range, or an integer.
 """
 extents(t::Tuple) = map(extent, t)
 extents(ci::CartesianIndices) = size(ci)
@@ -151,24 +150,27 @@ dispatches on a type the package owns (the type of its `ndrange`, or of its `map
 method of KernelAbstractions is overwritten:
 
 - [`partition(kernel, ndrange, workgroupsize)`](@ref KernelAbstractions.partition) for the
-  type of `ndrange`, returning an `NDRange` whose `mapping` describes the space, and whether
-  some work-items have no index to handle (e.g. those past the end of the last workgroup).
-  `workgroupsize` is a tuple, or `nothing` when the kernel has a static workgroup size;
+  type of `ndrange`, returning an `NDRange` whose `mapping` describes the space, and
+  `DynamicCheck()` if some work-items have no index to handle (e.g. those
+  past the end of the last workgroup), or `NoDynamicCheck()` otherwise.
+  `workgroupsize` is the workgroup size given at launch as a tuple, or `nothing`;
 - [`cartesian(ndrange)`](@ref KernelAbstractions.cartesian) for the type of `ndrange`, returning
   the object stored as `ndrange` of the kernel context. It must support `Base.in` for a
-  `CartesianIndex`, and is passed to the kernel as is, without being adapted. `cartesian` is
-  applied again to its own result when the context is adapted, so it must also be defined
-  for that type, as the identity;
+  `CartesianIndex`. It is passed to the kernel as is, without being adapted, so it must be
+  usable on the device: e.g. store the length of a list of indices rather than the list itself.
+  `cartesian` is applied again to its own result when the context is adapted, so it must also
+  be defined for that type, as the identity;
 - [`expand(iterspace, groupidx::CartesianIndex, idx::CartesianIndex)`](@ref expand) for an
   `NDRange` with that mapping, returning the index handled by a work item, or an index that is
   not `in` the `ndrange` object for a work item without one. The methods taking `Integer`
   positions call this one;
 - [`linear_index(iterspace, ndrange, groupidx, idx)`](@ref linear_index) for an `NDRange` with
   that mapping, returning the index given by `@index(Global, Linear)`. Without it, the
-  `ndrange` object must support `linear_index(ndrange, I)` for an index `I` it contains;
-- [`extents(ndrange)`](@ref extents) for the type of `ndrange`, returning the number of
-  work-items along each dimension of the blocked iteration space, if the kernel is launched
-  without a workgroup size: it is used to tune one.
+  `ndrange` object must support `linear_index(ndrange, I)` for an index `I` it contains.
+
+A kernel launched over such an iteration space must have a static workgroup size, or be
+launched with a `workgroupsize`: KernelAbstractions can't tune the workgroup size of a space it
+doesn't know the extents of.
 
 KernelAbstractions computes `@index(Global, Cartesian)` as `expand(iterspace, groupidx, idx)`
 for such an iteration space, and `@index(Global, Linear)` with `linear_index`. If `partition`

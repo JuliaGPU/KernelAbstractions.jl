@@ -99,7 +99,6 @@ KernelAbstractions.cartesian
 KernelAbstractions.NDIteration.NDRange
 KernelAbstractions.NDIteration.expand
 KernelAbstractions.NDIteration.linear_index
-KernelAbstractions.NDIteration.extents
 ```
 
 ## Reflection
@@ -133,6 +132,7 @@ KernelAbstractions.NDIteration.DynamicSize
 KernelAbstractions.NDIteration.StaticSize
 KernelAbstractions.NDIteration.StaticOffset
 KernelAbstractions.NDIteration.DynamicOffset
+KernelAbstractions.NDIteration.extents
 KernelAbstractions.NDIteration.offsets
 KernelAbstractions.LinearLaunch
 KernelAbstractions.NDLaunch

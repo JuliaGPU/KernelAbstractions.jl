@@ -33,8 +33,8 @@ end
 The object stored as `ndrange` of a kernel context for a launch `ndrange` in any form accepted
 by [`partition`](@ref): `CartesianIndices` covering the range, or `nothing` for a static one.
 Specialize it together with `partition` for an iteration space of your own, returning an object
-that supports `Base.in` for a `CartesianIndex`, and define it as the identity on that object, see
-[`NDRange`](@ref KernelAbstractions.NDIteration.NDRange).
+that is usable on the device and supports `Base.in` for a `CartesianIndex`, and define it as the
+identity on that object, see [`NDRange`](@ref KernelAbstractions.NDIteration.NDRange).
 """
 cartesian(::Nothing) = nothing
 cartesian(ci::CartesianIndices) = ci
