@@ -1791,7 +1791,9 @@ queued_launch_allocations(k, A) = @allocated k(A; global_size = 4, local_size = 
     A = zeros(Int, 4)
     k = @opencl launch = false queue_only_kernel!(A)
     queued_launch_allocations(k, A)
-    @test queued_launch_allocations(k, A) == 0
+    # (waiting for the kernel allocates on some versions, see "POCL launch allocations")
+    skip_wait = VERSION < v"1.12" || isdefined(Base, :CANCEL_TOKEN)
+    @test queued_launch_allocations(k, A) == 0 skip = skip_wait
     @test A[1] == 1
 end
 
