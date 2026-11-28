@@ -145,7 +145,9 @@ for an `ndrange` whose indices do not start at 1.
 # Custom mappings
 
 A package can iterate over a space of its own, for example a list of indices, by launching a
-kernel with an `ndrange` object of its own type and defining:
+kernel with an `ndrange` object of its own type and defining the methods below. Each of them
+dispatches on a type the package owns (the type of its `ndrange`, or of its `mapping`), so no
+method of KernelAbstractions is overwritten:
 
 - [`partition(kernel, ndrange, workgroupsize)`](@ref KernelAbstractions.partition) for that
   type, returning an `NDRange` whose `mapping` describes the space, and whether the last

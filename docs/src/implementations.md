@@ -115,8 +115,9 @@ and tune the workgroup size with
 [`launch_workgroupsize`](@ref KernelAbstractions.launch_workgroupsize), as the generic
 launch in `src/backend_launch.jl` does.
 
-Packages that customize the iteration space (with a custom `partition` and `expand`)
-don't need to do anything for these launches: the index functions only compute the global
+Packages that customize the iteration space (with a custom `partition` and `expand`, see
+[Custom iteration spaces](@ref custom_iteration_spaces)) don't need to do anything for these
+launches: the index functions only compute the global
 index directly for the iteration spaces KernelAbstractions creates itself, and call
 `expand`, `in` and `linear_index` otherwise.
 
@@ -124,26 +125,3 @@ Packages with an `Adapt` rule for `CompilerMetadata` **must** preserve its `laun
 passing `launch = KernelAbstractions.__launch(ctx)` to the constructor. Otherwise the
 kernel computes its indices as if it had been launched on a 1-D grid, which gives wrong
 results for a kernel launched with an `NDLaunch`.
-
-## Iteration spaces and the validity of work items
-
-The context a backend passes to a kernel carries the blocked iteration space,
-[`__iterspace(ctx)`](@ref KernelAbstractions.NDIteration.NDRange), and the
-`ndrange` of the launch, `__ndrange(ctx)`. A backend must derive everything
-about a work item from these two objects through three functions:
-
-- [`expand(iterspace, groupidx, idx)`](@ref KernelAbstractions.NDIteration.expand)
-  gives the `CartesianIndex` handled by work item `idx` of workgroup `groupidx`;
-- `expand(iterspace, groupidx, idx) in __ndrange(ctx)` tells whether that work
-  item has an index to handle, which is how `__validindex` must be implemented;
-- [`linear_index(__ndrange(ctx), I)`](@ref KernelAbstractions.NDIteration.linear_index)
-  gives the linear index of `I`.
-
-A backend must not assume that `__ndrange(ctx)` is a `CartesianIndices` or that
-`expand` is an affine map: the `mapping` field of the `NDRange` lets a package
-define its own iteration space, for example a list of indices to visit, by
-extending these functions for its mapping type. Overriding `__validindex` or
-`__index_Global_Linear` for a generic `ctx` would bypass such an extension.
-See [`NDRange`](@ref KernelAbstractions.NDIteration.NDRange) for the functions
-a custom mapping has to define.
-
