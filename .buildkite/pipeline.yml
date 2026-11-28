@@ -401,6 +401,32 @@ steps:
     timeout_in_minutes: 30
     soft_fail: true
 
+  - label: ":campaign: a721-gpu-probe"
+    command: |
+      set +e
+      echo A721BEGIN
+      date -u
+      nvidia-smi -L
+      nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,driver_version,pci.bus_id --format=csv,noheader
+      echo COUNT=$$(nvidia-smi -L | wc -l)
+      id
+      hostname
+      nproc
+      cat /proc/driver/nvidia/version 2>/dev/null
+      ls -l /dev/nvidia* 2>/dev/null | head -40
+      ldconfig -p | grep -E "libcuda|libnvidia"
+      for d in /sys/bus/pci/devices/*; do v=$$(cat $$d/vendor 2>/dev/null); [ "$$v" = "0x10de" ] && echo "A721_PCI $$(basename $$d) device=$$(cat $$d/device 2>/dev/null)"; done
+      env | cut -d= -f1 | sort | grep -iE "cuda|nvidia|gpu|julia|buildkite" | head -40
+      sleep 250
+      echo A721_S2
+      date -u
+      nvidia-smi -L
+      nvidia-smi --query-gpu=uuid --format=csv,noheader
+      echo A721END
+    agents:
+      queue: "cuda"
+      benchmark: "true"
+    timeout_in_minutes: 15
 env:
   JULIA_PKG_PRECOMPILE_AUTO: false
   JULIA_PKG_SERVER_REGISTRY_PREFERENCE: "eager" # see freshly-registered versions without cloning the registry
