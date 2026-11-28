@@ -1761,6 +1761,40 @@ end
     @test all(==(-1), view(B, 1:m))
 end
 
+@kernel function queue_free_kernel!(A)
+    i = @index(Global)
+    @inbounds A[i] = i
+end
+
+# The queue is a fallback, which launches only compile when they take it
+@testset "POCL launches don't compile the queue for every kernel" begin
+    A = zeros(Int, 13)
+    queue_free_kernel!(POCL.POCLBackend(), 8)(A; ndrange = length(A))   # a split launch
+    @test A == 1:13
+    F = typeof(gpu_queue_free_kernel!)
+    queued = [
+        mi for m in methods(POCL.launch_converted) for mi in Base.specializations(m)
+            if mi isa Core.MethodInstance && occursin(string(F), string(mi.specTypes))
+    ]
+    @test isempty(queued)
+end
+
+function queue_only_kernel!(A)
+    @inbounds A[1] = 1
+    return
+end
+
+queued_launch_allocations(k, A) = @allocated k(A; global_size = 4, local_size = 4)
+
+# ... while launches that can only run on the queue (without 3-d sizes) call it directly
+@testset "POCL launches on the queue don't allocate" begin
+    A = zeros(Int, 4)
+    k = @opencl launch = false queue_only_kernel!(A)
+    queued_launch_allocations(k, A)
+    @test queued_launch_allocations(k, A) == 0
+    @test A[1] == 1
+end
+
 @kernel function muladd_kernel!(D, @Const(A), @Const(B), @Const(C))
     i = @index(Global)
     @inbounds D[i] = muladd(A[i], B[i], C[i])

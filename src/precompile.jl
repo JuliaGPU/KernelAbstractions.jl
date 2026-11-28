@@ -8,6 +8,12 @@
     @inbounds A[i] = fma(2, B[i], 1)
 end
 
+# a kernel for the queue, which launches without a 3-d work-group size take
+function precompile_queued_kernel(A)
+    @inbounds A[1] = 1.0f0
+    return
+end
+
 # whether the workload below launched its kernel, checked by the tests
 const precompiled_launch = Ref(false)
 
@@ -27,6 +33,7 @@ PrecompileTools.@setup_workload begin
                         A = Base.zeros(Float32, 4)
                         B = Base.ones(Float32, 4)
                         precompile_kernel(CPU())(A, B; ndrange = length(A))
+                        POCL.@opencl global_size = 1 local_size = 1 precompile_queued_kernel(A)
                         synchronize(CPU())
                     end
                 end
