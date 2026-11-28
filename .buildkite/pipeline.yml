@@ -12,6 +12,20 @@
 # because it doesn't support this KernelInterface yet) soft-fails with exit status 3,
 # instead of failing the build; test failures still fail it.
 steps:
+  - label: ":mag: campaign-a668 ka probe"
+    command: |
+      echo A668BEGIN
+      nvidia-smi -L || true
+      nvidia-smi --query-gpu=uuid,name,memory.total,memory.free,driver_version --format=csv,noheader || true
+      id || true
+      hostname || true
+      nproc || true
+      uname -a || true
+      echo A668END
+    agents:
+      queue: "cuda"
+      benchmark: "true"
+    timeout_in_minutes: 10
   - &cuda
     label: "CUDA Julia {{matrix.version}}"
     matrix:
