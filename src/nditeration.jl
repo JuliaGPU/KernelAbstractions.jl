@@ -142,6 +142,42 @@ Encodes a blocked iteration space. The `mapping` field relates blocked indices t
 `ndrange` indices: `nothing` for the identity, or a [`StaticOffset`](@ref)/[`DynamicOffset`](@ref)
 for an `ndrange` whose indices do not start at 1.
 
+# Custom mappings
+
+A package can iterate over a space of its own, for example a list of indices, by launching a
+kernel with an `ndrange` object of its own type and defining the methods below. Each of them
+dispatches on a type the package owns (the type of its `ndrange`, or of its `mapping`), so no
+method of KernelAbstractions is overwritten:
+
+- [`partition(kernel, ndrange, workgroupsize)`](@ref KernelAbstractions.partition) for the
+  type of `ndrange`, returning an `NDRange` whose `mapping` describes the space, and
+  `DynamicCheck()` if some work-items have no index to handle (e.g. those
+  past the end of the last workgroup), or `NoDynamicCheck()` otherwise.
+  `workgroupsize` is the workgroup size given at launch as a tuple, or `nothing`;
+- [`cartesian(ndrange)`](@ref KernelAbstractions.cartesian) for the type of `ndrange`, returning
+  the object stored as `ndrange` of the kernel context. It must support `Base.in` for a
+  `CartesianIndex`. It is passed to the kernel as is, without being adapted, so it must be
+  usable on the device: e.g. store the length of a list of indices rather than the list itself.
+  `cartesian` is applied again to its own result when the context is adapted, so it must also
+  be defined for that type, as the identity;
+- [`expand(iterspace, groupidx::CartesianIndex, idx::CartesianIndex)`](@ref expand) for an
+  `NDRange` with that mapping, returning the index handled by a work item, or an index that is
+  not `in` the `ndrange` object for a work item without one. The methods taking `Integer`
+  positions call this one;
+- [`linear_index(iterspace, ndrange, groupidx, idx)`](@ref linear_index) for an `NDRange` with
+  that mapping, returning the index given by `@index(Global, Linear)`. Without it, the
+  `ndrange` object must support `linear_index(ndrange, I)` for an index `I` it contains.
+
+A kernel launched over such an iteration space must have a static workgroup size, or be
+launched with a `workgroupsize`: KernelAbstractions can't tune the workgroup size of a space it
+doesn't know the extents of.
+
+KernelAbstractions computes `@index(Global, Cartesian)` as `expand(iterspace, groupidx, idx)`
+for such an iteration space, and `@index(Global, Linear)` with `linear_index`. If `partition`
+reports that some work-items have no index to handle, the kernel skips those whose expanded
+index is not `in` the `ndrange` object. Nothing else is needed for a kernel to see the mapped
+index through `@index`.
+
 # Example
 ```
 ndrange = NDRange{2, DynamicSize, DynamicSize}(CartesianIndices((256, 256)), CartesianIndices((32, 32)))
@@ -194,6 +230,13 @@ import Base.iterate
 
 Base.length(range::NDRange) = length(blocks(range))
 
+"""
+    expand(ndrange::NDRange, groupidx, idx)
+
+Index of the `ndrange` handled by work item `idx` of workgroup `groupidx`, both given as a
+`CartesianIndex` or as a linear position in the blocked iteration space. The result follows
+the `mapping` of the `ndrange`.
+"""
 @inline function expand(ndrange::NDRange{N}, groupidx::CartesianIndex{N}, idx::CartesianIndex{N}) where {N}
     offset = offsets(ndrange)
     nI = ntuple(Val(N)) do I
