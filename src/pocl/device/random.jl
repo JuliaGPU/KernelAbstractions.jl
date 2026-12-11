@@ -162,7 +162,7 @@ end
 
 
 # a hacky method of exposing constant tables as constant GPU memory: the table `Random.$name`
-# becomes an internal global in the constant address space. its contents are embedded in the
+# becomes a global in the constant address space. its contents are embedded in the
 # cached IR, so Random's tables are assumed to be immutable.
 @llvmgenerated builder function emit_constant_array(
         ::Val{name}, ::Type{T}
@@ -172,9 +172,11 @@ end
     # create a global memory global variable
     # TODO: global_var alignment?
     T_global = LLVM.ArrayType(convert(LLVMType, T), length(data))
-    # XXX: why can't we use a single name like emit_shmem
+    # every call site links in its own, identical definition of the table. ODR linkage lets
+    # the linker keep a single one; internal definitions would be renamed apart and kept,
+    # as LLVM's ConstantMerge skips globals outside address space 0.
     gv = GlobalVariable(current_module(builder), T_global, "gpu_$(name)_data", AS.UniformConstant)
-    gv.linkage = LLVM.Linkage.Internal
+    gv.linkage = LLVM.Linkage.LinkOnceODR
     gv.initializer = ConstantArray(data)
     gv.alignment = 16
 
