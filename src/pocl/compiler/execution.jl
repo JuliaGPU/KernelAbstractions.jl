@@ -193,14 +193,15 @@ function launch_and_wait(
         # share conversion, the bulk of each path's per-kernel code
         converted = converted_arguments(kernel, args)
         if hp === nothing
-            info = exception_info()
-            info[] = ExceptionInfo_st()
-            GC.@preserve info begin
-                info_ptr = Base.unsafe_convert(Ptr{ExceptionInfo_st}, info)
-                event = launch_queued(with_fun(kernel, partial), converted, info_ptr; kwargs...)
-                wait_for_kernel(event)
+            queued = with_fun(kernel, partial)
+            fun = something(partial, kernel.fun)
+            if may_run_on_host(values(kwargs))
+                # (behind a barrier: the queue is a fallback here, and inferring it would
+                # compile its argument handling for every kernel)
+                Base.inferencebarrier(launch_queued_and_wait)(queued, converted, fun, values(kwargs))
+            else
+                launch_queued_and_wait(queued, converted, fun, values(kwargs))
             end
-            info[].status == 0 || throw_kernel_exception(info[], something(partial, kernel.fun))
         else
             global_size = values(kwargs).global_size
             num_groups = something(groups, global_size .÷ hp.local_size)
@@ -215,6 +216,22 @@ function launch_and_wait(
                 throw_host_exception(info[], kernel.fun, partial, h === hp, hp.local_size, extent)
         end
     end
+    return nothing
+end
+
+# launch `kernel` with the arguments `converted` on the queue, and wait for it; `fun` is the
+# compiled kernel that reports exceptions
+@noinline function launch_queued_and_wait(
+        kernel::AbstractKernel, converted::Tuple, fun::cl.Kernel, kwargs::NamedTuple
+    )
+    info = exception_info()
+    info[] = ExceptionInfo_st()
+    GC.@preserve info begin
+        info_ptr = Base.unsafe_convert(Ptr{ExceptionInfo_st}, info)
+        event = launch_queued(kernel, converted, info_ptr; kwargs...)
+        wait_for_kernel(event)
+    end
+    info[].status == 0 || throw_kernel_exception(info[], fun)
     return nothing
 end
 
@@ -501,10 +518,15 @@ function host_kernel_max_items(k::cl.Kernel)
     return prevpow(2, max(host_kernel_stack_limit ÷ k.private_mem_size, 1))
 end
 
+# whether a launch with the keyword arguments `kwargs` may run a host kernel; others always
+# run on the queue. (decided by the types of `kwargs`)
+@inline may_run_on_host(kwargs::NamedTuple) =
+    haskey(kwargs, :local_size) && haskey(kwargs, :global_size) &&
+    kwargs.local_size isa Dims{3} && kwargs.global_size isa Dims{3}
+
 @inline function host_kernel(kernel::HostKernel, kwargs::NamedTuple, groups)
-    haskey(kwargs, :local_size) && haskey(kwargs, :global_size) || return nothing
+    may_run_on_host(kwargs) || return nothing
     local_size, global_size = kwargs.local_size, kwargs.global_size
-    local_size isa Dims{3} && global_size isa Dims{3} || return nothing
     # host kernels only run whole work-groups
     groups === nothing && global_size .% local_size != (0, 0, 0) && return nothing
     return host_kernel(kernel.fun, local_size, kernel.rng_state)
