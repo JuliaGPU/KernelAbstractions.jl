@@ -1,3 +1,7 @@
+# Pull requests from forks are built from a `ci/pr-<N>` branch once a maintainer has approved
+# their commit (see .github/workflows/BuildkiteRelay.yml); those builds count as pull
+# requests below.
+#
 # Tests of the KernelAbstractions-related parts of the GPU back-ends, and the benchmarks. Draft
 # pull requests skip them, unless selected by name in the last commit message: `[only cuda]`,
 # `[only metal, oneapi]`, `[only tests]` for all tests, or `[only benchmarks]`. `[skip amdgpu]`
@@ -59,7 +63,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|cuda|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|cuda|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   # The Enzyme extension on the GPU back ends, whose own test suites don't run
   # test/extensions/enzyme.jl. The back ends implement `EnzymeCore.compiler_job_from_backend`.
@@ -116,7 +120,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|cuda|enzyme|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|cuda|enzyme|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &amdgpu_enzyme
     label: "AMDGPU Enzyme Julia {{matrix.version}}"
@@ -172,7 +176,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|amdgpu|enzyme|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|amdgpu|enzyme|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &metal
     label: "Metal Julia {{matrix.version}}"
@@ -219,7 +223,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|metal|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|metal|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &oneapi
     label: "oneAPI Julia {{matrix.version}}"
@@ -269,7 +273,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|oneapi|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|oneapi|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &amdgpu
     label: "AMDGPU Julia {{matrix.version}}"
@@ -321,7 +325,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|amdgpu|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|amdgpu|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &opencl
     label: "OpenCL Julia {{matrix.version}}"
@@ -372,7 +376,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|opencl|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|opencl|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   # the label determines the commit status context .github/workflows/Benchmark.yml reacts to
   - label: ":racehorse: Benchmarks"
@@ -404,4 +408,3 @@ steps:
 env:
   JULIA_PKG_PRECOMPILE_AUTO: false
   JULIA_PKG_SERVER_REGISTRY_PREFERENCE: "eager" # see freshly-registered versions without cloning the registry
-  SECRET_CODECOV_TOKEN: "c5pjPUwULD2L8ss0gRtjCPiagRlTQ11TdbZP6gIhTPeA/gN5w5/7JvDCg36UpKER6FXnQDeBGGkQafHiLdBaH/FWQ2B2VKErtBarIBJa2zWvKu8mYs9PJzw/qLGT2sMXI9kcao63H6/HAwbslJcY0a5Mg+SwM3M05XqSHgnrHMnbBXysKP6VzFEIX7uoyEKOnoWDj8rGJKFYLW2DBRtd6Yc23ESfFXPAqbS7sgXxwQHKzz20FMQBJUmbiDIzPlk3k2n2TvgAWQ0VNK0e4/UooMbULL3UjY4oaMOF0XpJAnWlmvGgy8gEnZKSVp3ieXy/Ubu7BWwH/BT59wDy6LuDxA==;U2FsdGVkX18Wil69f7qJYu6yU5iNx+Zq8akUcOp+McU1CR4Jw4QBsrUKIF4W4uK+/752FQo40BwFsfnIC8CJ/Q=="
