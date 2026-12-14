@@ -195,9 +195,10 @@ function launch_and_wait(
         if hp === nothing
             queued = with_fun(kernel, partial)
             fun = something(partial, kernel.fun)
-            if may_run_on_host(values(kwargs))
-                # (behind a barrier: the queue is a fallback here, and inferring it would
-                # compile its argument handling for every kernel)
+            if has_3d_sizes(values(kwargs))
+                # (behind a barrier: such launches normally run a host kernel, the queue is
+                # their fallback, and inferring it would compile its argument handling for
+                # every kernel)
                 Base.inferencebarrier(launch_queued_and_wait)(queued, converted, fun, values(kwargs))
             else
                 launch_queued_and_wait(queued, converted, fun, values(kwargs))
@@ -518,14 +519,15 @@ function host_kernel_max_items(k::cl.Kernel)
     return prevpow(2, max(host_kernel_stack_limit ÷ k.private_mem_size, 1))
 end
 
-# whether a launch with the keyword arguments `kwargs` may run a host kernel; others always
-# run on the queue. (decided by the types of `kwargs`)
-@inline may_run_on_host(kwargs::NamedTuple) =
+# whether the keyword arguments `kwargs` of a launch have the 3-d `local_size` and
+# `global_size` that host kernels take; launches without them always run on the queue.
+# (decided by the types of `kwargs`)
+@inline has_3d_sizes(kwargs::NamedTuple) =
     haskey(kwargs, :local_size) && haskey(kwargs, :global_size) &&
     kwargs.local_size isa Dims{3} && kwargs.global_size isa Dims{3}
 
 @inline function host_kernel(kernel::HostKernel, kwargs::NamedTuple, groups)
-    may_run_on_host(kwargs) || return nothing
+    has_3d_sizes(kwargs) || return nothing
     local_size, global_size = kwargs.local_size, kwargs.global_size
     # host kernels only run whole work-groups
     groups === nothing && global_size .% local_size != (0, 0, 0) && return nothing
