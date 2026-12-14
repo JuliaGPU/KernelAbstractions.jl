@@ -330,7 +330,7 @@ steps:
     if: |
       build.message !~ /\[skip [^\]]*(tests|oneapi|enzyme|julia)/ &&
       (build.message =~ /\[only [^\]]*(tests|oneapi|enzyme|julia)/ ||
-       build.message !~ /\[only / && build.pull_request.id == null)
+       build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
 
   - &amdgpu
     label: "AMDGPU Julia {{matrix.version}}"
