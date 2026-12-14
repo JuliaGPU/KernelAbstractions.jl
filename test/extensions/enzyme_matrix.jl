@@ -753,6 +753,10 @@ const POCL_ENZYME_BROKEN = let broken = Dict{Tuple, String}()
         broken[(name, "reverse")] = "wrong primal when the workgroups don't cover the ndrange (#584)"
     end
     broken[("integer division that can throw",)] = "call to jl_throw"
+    # `--check-bounds=yes`, which `Pkg.test` sets, keeps the bounds check of the tuple
+    if Base.JLOptions().check_bounds == 1
+        broken[("tuple of arrays, run-time index",)] = "call to jl_throw"
+    end
     broken[("Active scalar", "reverse")] = "Active kernel arguments are not supported (#979)"
     broken[("MixedDuplicated", "reverse")] = "MethodError when the MixedDuplicated argument is converted for the back end (#979)"
     broken
