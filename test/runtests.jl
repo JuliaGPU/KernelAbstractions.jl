@@ -1924,3 +1924,12 @@ include("extensions/enzyme.jl")
 @testset "Enzyme" begin
     enzyme_testsuite(CPU, Array)
 end
+
+# The feature matrix differentiates some eighty launches, and Enzyme takes ten seconds or more
+# to compile each one, so it only runs on request (see the Enzyme job of the CI workflow).
+if get(ENV, "KERNELABSTRACTIONS_TEST_ENZYME_MATRIX", "false") == "true"
+    include("extensions/enzyme_matrix.jl")
+    @testset "Enzyme feature matrix" begin
+        enzyme_matrix_testsuite(CPU, Array; broken = POCL_ENZYME_BROKEN, skipped = POCL_ENZYME_SKIPPED)
+    end
+end
