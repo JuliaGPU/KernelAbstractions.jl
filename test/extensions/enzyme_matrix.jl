@@ -362,8 +362,8 @@ const MATRIX_MATH_OTHER = (
 
 # A launch `launch(backend, kernel, sizes, args...)` to differentiate. `args(T)` builds the
 # arguments on the host. An argument that holds arrays of floating-point numbers is
-# `Duplicated`, unless its position is in `constant`. A floating-point scalar is `Const`,
-# unless its position is in `active`.
+# `Duplicated`, unless its position is in `constant`. A floating-point scalar, or an isbits
+# struct of them, is `Const`, unless its position is in `active`.
 struct MatrixCell
     name::String
     launch::Any
@@ -466,36 +466,65 @@ matrix_map(f, x::Union{Tuple, NamedTuple}) = map(a -> matrix_map(f, a), x)
 matrix_map(f, x::MatrixPair) = MatrixPair(matrix_map(f, x.y), matrix_map(f, x.x))
 matrix_map(f, x) = x
 
+# The floating-point type that an element of type `E` is made of: `E` itself, or the type of
+# all the fields of an isbits struct such as a static vector. `nothing` for other types.
+matrix_float(::Type{T}) where {T <: AbstractFloat} = T
+function matrix_float(::Type{E}) where {E}
+    (isbitstype(E) && fieldcount(E) > 0) || return nothing
+    Ts = map(matrix_float, fieldtypes(E))
+    return allequal(Ts) ? first(Ts) : nothing
+end
+
+# The floating-point numbers of an array on the host, as a vector
+matrix_numbers(a::Array) = reinterpret(matrix_float(eltype(a)), vec(a))
+
 # `f(a, k)` for the `k`th array of floating-point numbers in `arg`, `g(a)` for other arrays
 function matrix_map_floats(f, g, arg)
     k = Ref(0)
     return matrix_map(arg) do a
-        eltype(a) <: AbstractFloat ? f(a, k[] += 1) : g(a)
+        matrix_float(eltype(a)) !== nothing ? f(a, k[] += 1) : g(a)
     end
 end
 
 # The arrays of floating-point numbers in an argument
-matrix_leaves(x::AbstractArray{<:AbstractFloat}) = (x,)
+matrix_leaves(x::AbstractArray) = matrix_float(eltype(x)) !== nothing ? (x,) : ()
 matrix_leaves(x::Union{Tuple, NamedTuple}) = mapreduce(matrix_leaves, (a, b) -> (a..., b...), values(x); init = ())
 matrix_leaves(x::MatrixPair) = (x.y, x.x)
 matrix_leaves(x) = ()
 
-# Direction `d` for a scalar argument at position `i`, and for its `k`th array
-matrix_direction(::Type{T}, d, i) where {T} = T(cos(1.9 * d + 0.3 * i))
+# Direction `d` for the `k`th array of the argument at position `i`
 matrix_direction(::Type{T}, dims::Tuple, d, i, k) where {T} =
     T[cos(0.7 * j + 1.9 * d + 0.3 * i + 0.11 * k) for j in LinearIndices(dims)]
+
+# A scalar argument: a floating-point number, or an isbits struct of them that is not an
+# array. Its numbers as a vector, the scalar of the type of `arg` with other numbers, and
+# direction `d` for it at position `i`.
+matrix_isscalar(arg) = !(arg isa AbstractArray) && matrix_float(typeof(arg)) !== nothing
+matrix_scalar_numbers(arg) = collect(reinterpret(matrix_float(typeof(arg)), [arg]))
+matrix_scalar(arg, numbers) = only(reinterpret(typeof(arg), numbers))
+matrix_scalar_direction(arg, d, i) =
+    matrix_direction(matrix_float(typeof(arg)), (length(matrix_scalar_numbers(arg)),), d, i, 0)
+
+# The array `a` of the host moved by `ε` in that direction. `a` is not used for `ε = nothing`.
+function matrix_moved(a::Array, ε, d, i, k)
+    numbers = matrix_numbers(a)
+    direction = matrix_direction(eltype(numbers), size(numbers), d, i, k)
+    moved = ε === nothing ? direction : numbers .+ ε .* direction
+    return collect(reshape(reinterpret(eltype(a), moved), size(a)))
+end
 
 # The arguments on the back end, moved by `ε` in direction `d`. `d == 0` leaves them alone.
 function matrix_arguments(cell, ArrayT, ::Type{T}; ε = zero(T), d = 0) where {T}
     host = cell.args(T)
     return ntuple(length(host)) do i
         arg = host[i]
-        if arg isa AbstractFloat
-            (d != 0 && i in cell.active) ? arg + ε * matrix_direction(T, d, i) : arg
+        if matrix_isscalar(arg)
+            (d != 0 && i in cell.active) || return arg
+            matrix_scalar(arg, matrix_scalar_numbers(arg) .+ ε .* matrix_scalar_direction(arg, d, i))
         else
             moved = d != 0 && !(i in cell.constant)
             matrix_map_floats(ArrayT, arg) do a, k
-                ArrayT(moved ? a .+ ε .* matrix_direction(T, size(a), d, i, k) : a)
+                ArrayT(moved ? matrix_moved(a, ε, d, i, k) : a)
             end
         end
     end
@@ -508,7 +537,7 @@ function matrix_shadows(cell, ArrayT, ::Type{T}, d) where {T}
         arg = host[i]
         (i in cell.constant || isempty(matrix_leaves(arg))) && return nothing
         matrix_map_floats(ArrayT, arg) do a, k
-            ArrayT(matrix_direction(T, size(a), d, i, k))
+            ArrayT(matrix_moved(a, nothing, d, i, k))
         end
     end
 end
@@ -519,7 +548,7 @@ function matrix_state(cell, ::Type{T}, args) where {T}
     for i in eachindex(args)
         i in cell.constant && continue
         for leaf in matrix_leaves(args[i])
-            append!(state, Array(leaf))
+            append!(state, matrix_numbers(Array(leaf)))
         end
     end
     return state
@@ -560,7 +589,7 @@ function matrix_forward(cell, backend, ArrayT, ::Type{T}; mode = Forward, width 
     shadows = ntuple(d -> matrix_shadows(cell, ArrayT, T, d), width)
     annotated = ntuple(length(args)) do i
         if i in cell.active
-            matrix_annotation(args[i], ntuple(d -> matrix_direction(T, d, i), width))
+            matrix_annotation(args[i], ntuple(d -> matrix_scalar(args[i], matrix_scalar_direction(args[i], d, i)), width))
         else
             matrix_annotation(args[i], map(s -> s[i], shadows))
         end
@@ -602,7 +631,7 @@ function matrix_reverse(cell, backend, ArrayT, ::Type{T}; mode = Reverse, width 
         expected = dot(seeds[d], Jv)
         actual = dot(adjoint, v)
         for i in cell.active
-            actual += scalar_adjoints[i] * matrix_direction(T, dv, i)
+            actual += dot(matrix_scalar_numbers(scalar_adjoints[i]), matrix_scalar_direction(args[i], dv, i))
         end
         abs(actual - expected) <= tol * (abs(expected) + norm(seeds[d]) * (1 + norm(primal))) ||
             return "wrong adjoint of seed $d in direction $dv: $actual instead of $expected"
@@ -690,7 +719,10 @@ function enzyme_matrix_testsuite(
         backend, ArrayT; eltypes = (Float32, Float64),
         broken = Dict{Tuple, String}(), skipped = Dict{Tuple, String}(),
     )
-    cases = matrix_cases(backend, ArrayT, eltypes)
+    return matrix_test(matrix_cases(backend, ArrayT, eltypes), broken, skipped)
+end
+
+function matrix_test(cases, broken, skipped)
     @testset "$group" for group in unique(case.group for case in cases)
         for case in cases
             case.group == group || continue
@@ -714,7 +746,11 @@ Run every cell of the feature matrix and print its outcome.
 function enzyme_matrix_status(
         backend, ArrayT; eltypes = (Float32, Float64), skipped = Dict{Tuple, String}(), io = stdout,
     )
-    for case in matrix_cases(backend, ArrayT, eltypes)
+    return matrix_status(matrix_cases(backend, ArrayT, eltypes), skipped, io)
+end
+
+function matrix_status(cases, skipped, io)
+    for case in cases
         print(io, case.group, " | ", case.name, " | ", case.mode, " | ", case.T, " | ")
         flush(io)
         outcome = if matrix_lookup(skipped, case) !== nothing

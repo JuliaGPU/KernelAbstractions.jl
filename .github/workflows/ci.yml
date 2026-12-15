@@ -105,7 +105,8 @@ jobs:
           annotate: true
 
   enzyme:
-    # the feature matrix of the Enzyme extension (test/extensions/enzyme_matrix.jl) takes too
+    # the feature matrix of the Enzyme extension (test/extensions/enzyme_matrix.jl) and its
+    # tests on kernels of community packages (test/extensions/enzyme_community.jl) take too
     # long for every platform of the CI job
     name: Enzyme
     runs-on: ${{ matrix.os }}
