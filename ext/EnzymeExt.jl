@@ -26,6 +26,7 @@ import KernelAbstractions:
     CPU,
     argconvert,
     supports_enzyme,
+    supports_preallocated_tape,
     __fake_compiler_job,
     backend,
     __index_Group_Cartesian,

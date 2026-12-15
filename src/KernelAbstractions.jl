@@ -715,6 +715,18 @@ include("backend_launch.jl")
 
 # Enzyme support
 supports_enzyme(::Backend) = false
+
+"""
+    supports_preallocated_tape(backend)::Bool
+
+Whether the reverse-mode derivative of a kernel on `backend` can take the memory for its
+tape from a buffer that Enzyme's rule allocates with `allocate(backend, UInt8, n)` before the
+launch, instead of allocating it in device code. The derivative gets the device pointer of
+that array (in the address space of global memory), so the back end must be able to
+address it from every work-item.
+"""
+supports_preallocated_tape(::Backend) = false
+
 function __fake_compiler_job end
 
 ###

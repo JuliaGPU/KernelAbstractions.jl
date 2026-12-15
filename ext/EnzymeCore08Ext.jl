@@ -7,10 +7,10 @@
 # values of the kernel arguments: a loop whose trip count depends on the index of the
 # work-item or on the contents of an array, and a `while` loop.
 #
-# The buffer reaches the derivative as a pointer in address space 0 that is computed from
-# an integer, so this is limited to backends where device memory is host memory.
-preallocated_tape(::Backend) = false
-preallocated_tape(::POCLBackend) = isdefined(EnzymeCore, :set_preallocated_tape)
+# A back end opts in with `KernelAbstractions.supports_preallocated_tape`. The buffer is an
+# array of the back end, and each work-item passes the device pointer of its part of it.
+preallocated_tape(b::Backend) =
+    supports_preallocated_tape(b) && isdefined(EnzymeCore, :set_preallocated_tape)
 
 # Enzyme aligns the parts of a tape to this number of bytes, relative to the start of the buffer.
 const TAPE_ALIGNMENT = 16
@@ -53,8 +53,7 @@ create_tape_buffer(kernel::Kernel, bytes, nitems) =
 # The part of the tape buffer of work-item `I`, as the trailing argument of a thunk.
 @inline tape_slice(::Nothing, bytes, I) = ()
 @inline function tape_slice(tapebuffer, bytes, I)
-    addr = reinterpret(UInt, pointer(tapebuffer)) + (I - 1) * bytes
-    return (EnzymeCore.TapeBuffer(reinterpret(Core.LLVMPtr{UInt8, 0}, addr)),)
+    return (EnzymeCore.TapeBuffer(pointer(tapebuffer) + (I - 1) * bytes),)
 end
 
 _unwrap_const_type(arg) = arg

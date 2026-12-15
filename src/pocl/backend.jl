@@ -168,6 +168,7 @@ KI.functional(::POCLBackend) = true
 KA.pagelock!(::POCLBackend, x) = nothing
 # its work-items are iterations of a loop, which is faster than dividing for any group size
 KA.fold_threshold(::POCLBackend) = 1
+KA.supports_preallocated_tape(::POCLBackend) = true
 
 KI.get_backend(::Array) = POCLBackend()
 # VERSION >= v"1.11"
