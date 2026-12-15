@@ -17,7 +17,7 @@
     {
       "id": "applications",
       "label": "Applications",
-      "description": "Kernels and sequences of kernels from applications: DGSEM volume integrals as in Trixi.jl, and a stencil.",
+      "description": "Kernels and sequences of kernels from applications: DGSEM volume integrals as in Trixi.jl, a stencil, and kernels of community packages (Oceananigans.jl, Molly.jl, Trixi.jl, TrixiParticles.jl, IncompressibleNavierStokes.jl, SpeedyWeather.jl, BorisPushers.jl and DiffEqGPU.jl).",
       "floor": 0.03
     }
   ]
