@@ -2,9 +2,13 @@ module EnzymeExt
 if isdefined(Base, :get_extension)
     using EnzymeCore
     using EnzymeCore.EnzymeRules
+    import Adapt
+    import UnsafeAtomics
 else
     using ..EnzymeCore
     using ..EnzymeCore.EnzymeRules
+    import ..Adapt
+    import ..UnsafeAtomics
 end
 
 import KernelAbstractions:
