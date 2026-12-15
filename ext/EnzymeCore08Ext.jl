@@ -1,6 +1,61 @@
+# Whether the reverse-mode derivative of a kernel on this backend takes the memory for its
+# tape (such as the values that a loop caches) from a buffer that the rule allocates on the
+# host before the launch. Otherwise the derivative calls `malloc` in device code, which the
+# CPU backend cannot compile (#988).
+#
+# With a preallocated tape Enzyme rejects a kernel whose tape size is not a function of the
+# values of the kernel arguments: a loop whose trip count depends on the index of the
+# work-item or on the contents of an array, and a `while` loop.
+#
+# The buffer reaches the derivative as a pointer in address space 0 that is computed from
+# an integer, so this is limited to backends where device memory is host memory.
+preallocated_tape(::Backend) = false
+preallocated_tape(::POCLBackend) = isdefined(EnzymeCore, :set_preallocated_tape)
+
+# Enzyme aligns the parts of a tape to this number of bytes, relative to the start of the buffer.
+const TAPE_ALIGNMENT = 16
+
 # Split reverse mode of the kernel body, with the settings of `config` (runtime activity, strong zero).
-split_mode(config, ModifiedBetween) =
-    EnzymeRules.set_config(ReverseSplitModified(ReverseSplitWithPrimal, ModifiedBetween), config)
+function split_mode(kernel::Kernel, config, ModifiedBetween)
+    mode = EnzymeRules.set_config(ReverseSplitModified(ReverseSplitWithPrimal, ModifiedBetween), config)
+    return preallocated_tape(backend(kernel)) ? EnzymeCore.set_preallocated_tape(mode) : mode
+end
+
+# The number of bytes of tape that one work-item needs in the forward pass and in the
+# reverse pass, rounded up so that the slices of all work-items are aligned. The sizes are
+# functions of the values of the kernel arguments alone, so they are computed here, on the
+# host, without a launch.
+function tape_sizes(kernel::Kernel, Mode, f, ctx, args2...)
+    checked = checked_context(ctx)
+    dev_args2 = ((argconvert(kernel, a) for a in args2)...,)
+    job =
+        EnzymeCore.compiler_job_from_backend(backend(kernel), typeof(() -> return), Tuple{})
+    thunk_args = map(thunk_arg, dev_args2)
+    forward_size, reverse_size = EnzymeCore.tape_size_thunk(
+        job,
+        Mode,
+        Const{Core.Typeof(f)},
+        Const{Nothing},
+        Const{Core.Typeof(checked)},
+        map(Core.Typeof, thunk_args)...,
+    )
+    aligned(bytes) = cld(bytes, TAPE_ALIGNMENT) * TAPE_ALIGNMENT
+    GC.@preserve args2 begin
+        return aligned(forward_size(Const(f), Const(checked), thunk_args...)),
+            aligned(reverse_size(Const(f), Const(checked), thunk_args...))
+    end
+end
+
+# One buffer with `bytes` of tape for each of the `nitems` work-items.
+create_tape_buffer(kernel::Kernel, bytes, nitems) =
+    allocate(backend(kernel), UInt8, bytes * nitems)
+
+# The part of the tape buffer of work-item `I`, as the trailing argument of a thunk.
+@inline tape_slice(::Nothing, bytes, I) = ()
+@inline function tape_slice(tapebuffer, bytes, I)
+    addr = reinterpret(UInt, pointer(tapebuffer)) + (I - 1) * bytes
+    return (EnzymeCore.TapeBuffer(reinterpret(Core.LLVMPtr{UInt8, 0}, addr)),)
+end
 
 _unwrap_const_type(arg) = arg
 _unwrap_const_type(arg::Const{<:Type}) = arg.val
@@ -50,8 +105,10 @@ end
 @inline checked_context(ctx::CompilerMetadata{NDRange}) where {NDRange} =
     CompilerMetadata{NDRange, DynamicCheck}(ctx.ndrange, ctx.iterspace; ctx.launch, ctx.subgroups)
 
-_augmented_return(::Kernel, subtape, arg_refs, tape_type) =
-    AugmentedReturn{Nothing, Nothing, Any}(nothing, nothing, (subtape, arg_refs, tape_type))
+# `tapebuffer` is in the tape because the reverse pass reads it. `reversebytes` and `nitems`
+# size the scratch buffer of the reverse pass.
+_augmented_return(::Kernel, subtape, arg_refs, tape_type, tapebuffer, reversebytes, nitems) =
+    AugmentedReturn{Nothing, Nothing, Any}(nothing, nothing, (subtape, arg_refs, tape_type, tapebuffer, reversebytes, nitems))
 
 function _create_tape_kernel(
         kernel::Kernel,
@@ -92,6 +149,8 @@ function aug_fwd(
         f::FT,
         mode::Mode,
         subtape,
+        tapebuffer,
+        tapebytes,
         ::Val{TapeType},
         args...,
     ) where {Mode, FT, TapeType}
@@ -112,7 +171,7 @@ function aug_fwd(
     # On the GPU: subtape::Vector
     if __validindex(ctx)
         I = __index_Global_Linear(ctx)
-        subtape[I] = forward(Const(f), Const(checked), thunk_args...)[1]
+        subtape[I] = forward(Const(f), Const(checked), thunk_args..., tape_slice(tapebuffer, tapebytes, I)...)[1]
     end
     return nothing
 end
@@ -122,6 +181,8 @@ function rev(
         f::FT,
         mode::Mode,
         subtape,
+        tapebuffer,
+        tapebytes,
         ::Val{TapeType},
         args...,
     ) where {Mode, FT, TapeType}
@@ -141,7 +202,7 @@ function rev(
         I = __index_Global_Linear(ctx)
         tp = subtape[I]
         # one adjoint per argument of the thunk, the first of which is `ctx`
-        adjoints = reverse(Const(f), Const(checked), thunk_args..., tp)[1]
+        adjoints = reverse(Const(f), Const(checked), thunk_args..., tp, tape_slice(tapebuffer, tapebytes, I)...)[1]
         accumulate_adjoints!(args, Base.tail(adjoints))
     end
     return nothing
@@ -262,7 +323,7 @@ end
     width = Val(EnzymeRules.width(config))
     arg_refs = active_shadows(kernel, args, width)
     args2 = map(device_active, args, arg_refs)
-    Mode = split_mode(config, ModifiedBetween)
+    Mode = split_mode(kernel, config, ModifiedBetween)
     TapeType, subtape, aug_kernel = _create_tape_kernel(
         kernel,
         Mode,
@@ -272,12 +333,19 @@ end
         iterspace,
         args2...,
     )
-    aug_kernel(f, Mode, subtape, Val(TapeType), args2...; ndrange, workgroupsize)
+    nitems = _ka_nthreads(ndrange, iterspace)
+    if preallocated_tape(backend(kernel))
+        tapebytes, reversebytes = tape_sizes(kernel, Mode, f, ctx, args2...)
+        tapebuffer = create_tape_buffer(kernel, tapebytes, nitems)
+    else
+        tapebytes, reversebytes, tapebuffer = 0, 0, nothing
+    end
+    aug_kernel(f, Mode, subtape, tapebuffer, tapebytes, Val(TapeType), args2...; ndrange, workgroupsize)
 
     # TODO the fact that ctxTy is type unstable means this is all type unstable.
     # Since custom rules require a fixed return type, explicitly cast to Any, rather
     # than returning a AugmentedReturn{Nothing, Nothing, T} where T.
-    return _augmented_return(kernel, subtape, arg_refs, TapeType)
+    return _augmented_return(kernel, subtape, arg_refs, TapeType, tapebuffer, reversebytes, nitems)
 end
 
 @noinline function EnzymeRules.reverse(
@@ -289,7 +357,7 @@ end
         ndrange = nothing,
         workgroupsize = nothing,
     ) where {N}
-    subtape, arg_refs, tape_type = tape
+    subtape, arg_refs, tape_type, tapebuffer, reversebytes, nitems = tape
 
     kernel = func.val
     width = Val(EnzymeRules.width(config))
@@ -297,18 +365,24 @@ end
     f = kernel.f
 
     ModifiedBetween = Val((overwritten(config)[1], false, overwritten(config)[2:end]...))
-    Mode = split_mode(config, ModifiedBetween)
+    Mode = split_mode(kernel, config, ModifiedBetween)
     rev_kernel = similar(kernel, rev)
+    # Scratch memory of the reverse pass, for the values it recomputes and caches.
+    scratch = tapebuffer === nothing ? nothing :
+        create_tape_buffer(kernel, reversebytes, nitems)
     rev_kernel(
         f,
         Mode,
         subtape,
+        scratch,
+        reversebytes,
         Val(tape_type),
         args2...;
         ndrange,
         workgroupsize,
     )
-    # Reverse synchronization right after the kernel launch
-    synchronize(backend(kernel))
+    # Reverse synchronization right after the kernel launch. The launch uses the tape
+    # buffers until then.
+    GC.@preserve tapebuffer scratch synchronize(backend(kernel))
     return active_results(args, arg_refs, width)
 end

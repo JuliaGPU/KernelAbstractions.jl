@@ -734,14 +734,21 @@ end
 
 # The cells that fail on the CPU back end (PoCL). Measured with Enzyme 0.13.222.
 const POCL_ENZYME_BROKEN = let broken = Dict{Tuple, String}()
-    # The augmented forward pass caches the values of a loop in memory from `malloc` or
-    # `realloc`, unless the loop is unrolled
-    for name in (
-            "loop, large constant trip count", "loop, trip count from an argument",
-            "loop, trip count from an array size", "loop, trip count from the index",
-            "loop, trip count from data", "while loop",
-        )
-        broken[(name, "reverse")] = "call to malloc or realloc (#988)"
+    # The augmented forward pass caches the values of a loop, unless the loop is unrolled.
+    if isdefined(Enzyme.EnzymeCore, :set_preallocated_tape)
+        # The rule allocates the memory for the caches before the launch, which needs their
+        # size to be a function of the values of the kernel arguments
+        for name in ("loop, trip count from the index", "loop, trip count from data", "while loop")
+            broken[(name, "reverse")] = "the size of the tape is not known before the launch"
+        end
+    else
+        for name in (
+                "loop, large constant trip count", "loop, trip count from an argument",
+                "loop, trip count from an array size", "loop, trip count from the index",
+                "loop, trip count from data", "while loop",
+            )
+            broken[(name, "reverse")] = "call to malloc or realloc (#988)"
+        end
     end
     # The same for the atomic update, which passes before Julia 1.12
     if VERSION >= v"1.12"

@@ -1923,6 +1923,9 @@ end
 include("extensions/enzyme.jl")
 @testset "Enzyme" begin
     enzyme_testsuite(CPU, Array)
+    if isdefined(Enzyme.EnzymeCore, :set_preallocated_tape)
+        enzyme_preallocated_tape_testsuite(CPU, Array)
+    end
 end
 
 # The feature matrix differentiates some eighty launches, and Enzyme takes ten seconds or more
