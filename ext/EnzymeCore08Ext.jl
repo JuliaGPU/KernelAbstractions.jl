@@ -15,7 +15,10 @@ function fwd(ctx, config, f, args...)
     return nothing
 end
 
-function EnzymeRules.forward(
+# The rules for a kernel launch are `@noinline`, so that Enzyme calls their natively compiled
+# code. Otherwise Enzyme infers a rule that is small enough to inline a second time, and
+# emits it into the module of every thunk that differentiates a launch.
+@noinline function EnzymeRules.forward(
         config,
         func::Const{<:Kernel},
         ::Type{Const{Nothing}},
@@ -140,7 +143,7 @@ function rev(
     return nothing
 end
 
-function EnzymeRules.augmented_primal(
+@noinline function EnzymeRules.augmented_primal(
         config::RevConfig,
         func::Const{<:Kernel},
         ::Type{Const{Nothing}},
@@ -201,7 +204,7 @@ function EnzymeRules.augmented_primal(
     return _augmented_return(kernel, subtape, arg_refs, TapeType)
 end
 
-function EnzymeRules.reverse(
+@noinline function EnzymeRules.reverse(
         config::RevConfig,
         func::Const{<:Kernel},
         ::Type{<:EnzymeCore.Annotation},
