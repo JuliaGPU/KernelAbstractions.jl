@@ -103,7 +103,7 @@ function _create_tape_kernel(
     # So we convert the arguments here, this is a bit wasteful since the `aug_kernel` call
     # will later do the same.
     dev_args2 = ((argconvert(kernel, a) for a in args2)...,)
-    dev_TT = map(Core.Typeof, dev_args2)
+    dev_TT = map(a -> Core.Typeof(thunk_arg(a)), dev_args2)
 
     job =
         EnzymeCore.compiler_job_from_backend(backend(kernel), typeof(() -> return), Tuple{})
@@ -180,6 +180,7 @@ function gpu_aug_fwd(
         ::Val{TapeType},
         args...,
     ) where {Mode, FT, TapeType}
+    thunk_args = map(thunk_arg, args)
     # A2 = Const{Nothing} -- since f->Nothing
     forward, _ = EnzymeCore.autodiff_deferred_thunk(
         mode,
@@ -187,14 +188,14 @@ function gpu_aug_fwd(
         Const{Core.Typeof(f)},
         Const{Nothing},
         Const{Core.Typeof(ctx)},
-        map(Core.Typeof, args)...,
+        map(Core.Typeof, thunk_args)...,
     )
 
     # On the GPU: F is a per thread function
     # On the GPU: subtape::Vector
     if __validindex(ctx)
         I = __index_Global_Linear(ctx)
-        subtape[I] = forward(Const(f), Const(ctx), args...)[1]
+        subtape[I] = forward(Const(f), Const(ctx), thunk_args...)[1]
     end
     return nothing
 end
@@ -207,6 +208,7 @@ function gpu_rev(
         ::Val{TapeType},
         args...,
     ) where {Mode, FT, TapeType}
+    thunk_args = map(thunk_arg, args)
     # XXX: TapeType and A2 as args to autodiff_deferred_thunk
     _, reverse = EnzymeCore.autodiff_deferred_thunk(
         mode,
@@ -214,14 +216,118 @@ function gpu_rev(
         Const{Core.Typeof(f)},
         Const{Nothing},
         Const{Core.Typeof(ctx)},
-        map(Core.Typeof, args)...,
+        map(Core.Typeof, thunk_args)...,
     )
     if __validindex(ctx)
         I = __index_Global_Linear(ctx)
         tp = subtape[I]
-        reverse(Const(f), Const(ctx), args..., tp)
+        # one adjoint per argument of the thunk, the first of which is `ctx`
+        adjoints = reverse(Const(f), Const(ctx), thunk_args..., tp)[1]
+        accumulate_adjoints!(args, Base.tail(adjoints))
     end
     return nothing
+end
+
+# Active arguments
+# A kernel launch returns nothing, so the adjoint of an `Active` argument is the sum of the
+# adjoints of the kernel body. With a batch of width `W` there is one adjoint per lane.
+#
+# On the CPU the kernel body accumulates into a host `Ref`, passed as `MixedDuplicated`, or
+# into one `Ref` per lane, passed as `BatchMixedDuplicated`.
+#
+# A GPU kernel cannot write to a host `Ref`. The host passes the argument as a
+# `DeviceActive`: the primal by value, and a device array for the adjoint with one element
+# per lane. Each thread differentiates the kernel body with `Active(val)` and adds the
+# adjoint that the reverse thunk returns to that array atomically.
+struct DeviceActive{T, D}
+    val::T
+    dval::D
+end
+Adapt.adapt_structure(to, x::DeviceActive) = DeviceActive(x.val, Adapt.adapt(to, x.dval))
+
+# The annotation that the thunk of the kernel body gets for a kernel argument
+@inline thunk_arg(arg) = arg
+@inline thunk_arg(arg::DeviceActive) = Active(arg.val)
+
+# Where the adjoint of the `Active` argument `i` of `kernel` accumulates
+active_shadow(kernel, i, arg, width) = nothing
+active_shadow(::Kernel{CPU}, i, arg::Active, ::Val{1}) = Ref(EnzymeCore.make_zero(arg.val))
+active_shadow(::Kernel{CPU}, i, arg::Active, ::Val{W}) where {W} =
+    ntuple(_ -> Ref(EnzymeCore.make_zero(arg.val)), Val(W))
+function active_shadow(kernel::Kernel{<:GPU}, i, arg::Active{T}, ::Val{W}) where {T, W}
+    if !isbitstype(T)
+        error(
+            """
+            Active kernel arguments need an isbits type on GPU, got
+            \n$(typeof(arg))
+            \nFor argument $i of kernel
+            \n$(kernel).
+            """
+        )
+    end
+    dval = allocate(backend(kernel), T, W)
+    copyto!(dval, fill(EnzymeCore.make_zero(arg.val), W))
+    return dval
+end
+
+active_shadows(kernel, args::NTuple{N, Any}, width) where {N} = ntuple(Val(N)) do i
+    Base.@_inline_meta
+    active_shadow(kernel, i, args[i], width)
+end
+
+# The kernel argument for an argument of the launch and its shadow
+kernel_arg(arg, ::Nothing) = arg
+kernel_arg(arg, shadow::Base.RefValue) = MixedDuplicated(arg.val, shadow)
+kernel_arg(arg, shadows::Tuple) = BatchMixedDuplicated(arg.val, shadows)
+kernel_arg(arg, dval::AbstractArray) = DeviceActive(arg.val, dval)
+
+# On the GPU the tape, and hence the shadows, are not inferred. Dispatch on the argument
+# annotation, whose type is known, to assert the result type of each position.
+active_result(arg, shadow, width) = nothing
+active_result(::Active{T}, shadow, ::Val{1}) where {T} = shadow_values(shadow)[1]::T
+active_result(::Active{T}, shadow, ::Val{W}) where {T, W} =
+    NTuple{W, T}(shadow_values(shadow))::NTuple{W, T}
+active_results(args::NTuple{N, Any}, shadows, width) where {N} =
+    map((arg, i) -> active_result(arg, shadows[i], width), args, ntuple(identity, Val(N)))
+
+shadow_values(shadow::Base.RefValue) = (shadow[],)
+shadow_values(shadows::Tuple) = map(getindex, shadows)
+shadow_values(dval::AbstractArray) = Array(dval)
+
+# In the kernel: add the adjoints that the reverse thunk returned to the adjoint arrays
+@inline accumulate_adjoints!(::Tuple{}, ::Tuple{}) = nothing
+@inline function accumulate_adjoints!(args::Tuple, adjoints::Tuple)
+    accumulate_adjoint!(first(args), first(adjoints))
+    return accumulate_adjoints!(Base.tail(args), Base.tail(adjoints))
+end
+
+@inline accumulate_adjoint!(arg, adjoint) = nothing
+@inline accumulate_adjoint!(arg::DeviceActive{T}, adjoint::T) where {T} =
+    atomic_add!(arg.dval, 0, adjoint)
+# batches: one adjoint per lane
+@inline accumulate_adjoint!(arg::DeviceActive{T}, adjoints::NTuple{W, T}) where {T, W} =
+    ntuple(Val(W)) do k
+    Base.@_inline_meta
+    atomic_add!(arg.dval, (k - 1) * sizeof(T), adjoints[k])
+end
+
+# Add `x` to the value at the byte `offset` of `dval`, one floating-point field at a time:
+# an atomic operation on a whole struct is not available on GPUs, and the fields are
+# independent sums. Fields of other types have no adjoint.
+@inline function atomic_add!(dval, offset, x::T) where {T <: Union{Float16, Float32, Float64}}
+    fields = eltype(dval) === T ? dval : reinterpret(T, dval)
+    @atomic fields[offset ÷ sizeof(T) + 1] += x
+    return nothing
+end
+@generated function atomic_add!(dval, offset, x::T) where {T}
+    fields = map(1:fieldcount(T)) do i
+        :(atomic_add!(dval, offset + $(Int(fieldoffset(T, i))), getfield(x, $i)))
+    end
+    return quote
+        Base.@_inline_meta
+        $(fields...)
+        return nothing
+    end
 end
 
 function EnzymeRules.augmented_primal(
@@ -244,26 +350,9 @@ function EnzymeRules.augmented_primal(
 
     FT = Const{Core.Typeof(f)}
 
-    arg_refs = ntuple(Val(N)) do i
-        Base.@_inline_meta
-        if args[i] isa Active
-            if func.val isa Kernel{<:GPU}
-                error("Active kernel arguments not supported on GPU")
-            else
-                Ref(EnzymeCore.make_zero(args[i].val))
-            end
-        else
-            nothing
-        end
-    end
-    args2 = ntuple(Val(N)) do i
-        Base.@_inline_meta
-        if args[i] isa Active
-            MixedDuplicated(args[i].val, arg_refs[i])
-        else
-            args[i]
-        end
-    end
+    width = Val(EnzymeRules.width(config))
+    arg_refs = active_shadows(kernel, args, width)
+    args2 = map(kernel_arg, args, arg_refs)
     Mode = split_mode(config, ModifiedBetween)
     TapeType, subtape, aug_kernel = _create_tape_kernel(
         kernel,
@@ -293,16 +382,9 @@ function EnzymeRules.reverse(
     ) where {N}
     subtape, arg_refs, tape_type = tape
 
-    args2 = ntuple(Val(N)) do i
-        Base.@_inline_meta
-        if args[i] isa Active
-            MixedDuplicated(args[i].val, arg_refs[i])
-        else
-            args[i]
-        end
-    end
-
     kernel = func.val
+    width = Val(EnzymeRules.width(config))
+    args2 = map(kernel_arg, args, arg_refs)
     f = kernel.f
 
     ModifiedBetween = Val((overwritten(config)[1], false, overwritten(config)[2:end]...))
@@ -317,15 +399,7 @@ function EnzymeRules.reverse(
         ndrange,
         workgroupsize,
     )
-    res = ntuple(Val(N)) do i
-        Base.@_inline_meta
-        if args[i] isa Active
-            arg_refs[i][]
-        else
-            nothing
-        end
-    end
     # Reverse synchronization right after the kernel launch
     synchronize(backend(kernel))
-    return res
+    return active_results(args, arg_refs, width)
 end

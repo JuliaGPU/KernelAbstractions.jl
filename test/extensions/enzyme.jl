@@ -34,6 +34,24 @@ function mul_caller(A, B, backend)
     return
 end
 
+struct AffineParams{T}
+    scale::T
+    offset::T
+    n::Int
+end
+
+@kernel function affine!(A, p)
+    I = @index(Global, Linear)
+    @inbounds A[I] = p.scale * A[I] + p.offset
+end
+
+function affine_caller(A, p, backend)
+    kernel = affine!(backend)
+    kernel(A, p, ndrange = size(A))
+    KernelAbstractions.synchronize(backend)
+    return
+end
+
 @kernel function scale_typed!(A, ::Type{T}) where {T}
     I = @index(Global, Linear)
     @inbounds A[I] *= T(2)
@@ -65,16 +83,51 @@ function enzyme_testsuite(backend, ArrayT, supports_reverse = true)
             Enzyme.autodiff(Reverse, square_static_caller, Duplicated(A, dA), Const(backend()))
             @test all(dA .≈ (2:2:128))
 
-            # active arguments not support for GPU kernels
-            if backend == CPU
-                A .= (1:1:64)
-                dA .= 1
+            # The adjoint of an active argument is the sum over the kernel
+            A .= (1:1:64)
+            dA .= 1
 
-                _, dB, _ = Enzyme.autodiff(Reverse, mul_caller, Duplicated(A, dA), Active(1.2), Const(backend()))[1]
+            _, dB, _ = Enzyme.autodiff(Reverse, mul_caller, Duplicated(A, dA), Active(1.2), Const(backend()))[1]
 
-                @test all(dA .≈ 1.2)
-                @test dB ≈ sum(1:1:64)
-            end
+            @test dB isa Float64
+            @test dB ≈ sum(1:1:64)
+            @test all(dA .≈ 1.2)
+
+            # Batches: one adjoint per lane
+            A .= (1:1:64)
+            dA1 = similar(A)
+            dA2 = similar(A)
+            dA1 .= 1
+            dA2 .= 2
+
+            _, dBs, _ = Enzyme.autodiff(Reverse, mul_caller, BatchDuplicated(A, (dA1, dA2)), Active(1.2), Const(backend()))[1]
+
+            @test dBs isa NTuple{2, Float64}
+            @test dBs[1] ≈ sum(1:1:64)
+            @test dBs[2] ≈ 2 * sum(1:1:64)
+            @test all(dA1 .≈ 1.2)
+            @test all(dA2 .≈ 2.4)
+
+            # Many threads accumulate into the adjoint concurrently
+            C = ArrayT{Float64}(undef, 2^16)
+            dC = similar(C)
+            C .= 1
+            dC .= 1
+
+            _, dB, _ = Enzyme.autodiff(Reverse, mul_caller, Duplicated(C, dC), Active(1.2), Const(backend()))[1]
+            @test dB ≈ 2^16
+
+            # Structs accumulate field by field, and fields that aren't floats have no adjoint
+            A .= (1:1:64)
+            dA .= 1
+
+            _, dp, _ = Enzyme.autodiff(Reverse, affine_caller, Duplicated(A, dA), Active(AffineParams{Float64}(2, 1, 3)), Const(backend()))[1]
+
+            @test dp isa AffineParams{Float64}
+            @test dp.scale ≈ sum(1:1:64)
+            @test dp.offset ≈ 64
+            @test dp.n == 0
+            @test all(dA .≈ 2)
 
             # The strong zero setting is passed on to the kernel: the adjoint of `A[I] * B`
             # with `B = Inf` and a zero adjoint of the result is `0 * Inf = NaN` without it

@@ -2,9 +2,11 @@ module EnzymeExt
 if isdefined(Base, :get_extension)
     using EnzymeCore
     using EnzymeCore.EnzymeRules
+    import Adapt
 else
     using ..EnzymeCore
     using ..EnzymeCore.EnzymeRules
+    import ..Adapt
 end
 
 import KernelAbstractions:
@@ -28,7 +30,8 @@ import KernelAbstractions:
     __groupindex,
     __validindex,
     Backend,
-    synchronize
+    synchronize,
+    @atomic
 
 function EnzymeCore.compiler_job_from_backend(
         b::Backend,
