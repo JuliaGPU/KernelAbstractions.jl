@@ -104,6 +104,33 @@ jobs:
         with:
           annotate: true
 
+  enzyme:
+    # the feature matrix of the Enzyme extension (test/extensions/enzyme_matrix.jl) takes too
+    # long for every platform of the CI job
+    name: Enzyme
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.10', '1.13']
+        os: [ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      # see the CI job
+      - name: Dev KernelInterface
+        shell: bash
+        run: julia -e 'using Pkg; Pkg.activate("."); Pkg.develop(; path="lib/KernelInterface")'
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        env:
+          KERNELABSTRACTIONS_TEST_ENZYME_MATRIX: 'true'
+        with:
+          annotate: true
+
   KernelInterface:
     name: KernelInterface
     runs-on: ${{ matrix.os }}

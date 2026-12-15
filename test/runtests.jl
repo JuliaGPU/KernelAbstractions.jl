@@ -1921,6 +1921,42 @@ end
 end
 
 include("extensions/enzyme.jl")
+import StaticArrays
+
+# Enzyme keeps the static matrix `M` in memory for the reverse pass. That memory is a part
+# of the preallocated tape; it needs no loop.
+@kernel function enzyme_static_matrix!(y, w, M)
+    i = @index(Global)
+    @inbounds y[i] = sum(M * StaticArrays.SVector(i, 1.0)) * w[i]
+end
+
+function enzyme_static_matrix_caller(y, w, M, backend)
+    enzyme_static_matrix!(backend)(y, w, M; ndrange = length(y))
+    KernelAbstractions.synchronize(backend)
+    return
+end
+
 @testset "Enzyme" begin
     enzyme_testsuite(CPU, Array)
+    if isdefined(Enzyme.EnzymeCore, :set_preallocated_tape)
+        enzyme_preallocated_tape_testsuite(CPU, Array)
+
+        @testset "static matrix argument" begin
+            w, dw = ones(4), zeros(4)
+            Enzyme.autodiff(
+                Reverse, enzyme_static_matrix_caller, Duplicated(zeros(4), ones(4)),
+                Duplicated(w, dw), Const(StaticArrays.SMatrix{2, 2}(1.0, 3.0, 2.0, 4.0)), Const(CPU())
+            )
+            @test dw ≈ [10.0, 14.0, 18.0, 22.0]
+        end
+    end
+end
+
+# The feature matrix differentiates some eighty launches, and Enzyme takes ten seconds or more
+# to compile each one, so it only runs on request (see the Enzyme job of the CI workflow).
+if get(ENV, "KERNELABSTRACTIONS_TEST_ENZYME_MATRIX", "false") == "true"
+    include("extensions/enzyme_matrix.jl")
+    @testset "Enzyme feature matrix" begin
+        enzyme_matrix_testsuite(CPU, Array; broken = POCL_ENZYME_BROKEN, skipped = POCL_ENZYME_SKIPPED)
+    end
 end

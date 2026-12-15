@@ -185,3 +185,79 @@ function enzyme_testsuite(backend, ArrayT, supports_reverse = true, T = Float64)
     end
     return
 end
+
+# Loops whose reverse-mode derivative caches a value in every iteration
+
+@kernel function loop_argument!(y, x, N)
+    I = @index(Global, Linear)
+    s = zero(eltype(y))
+    for _ in 1:N
+        s = @inbounds s * (1 - x[I]^2) + x[I]
+    end
+    @inbounds y[I] = s
+end
+
+@kernel function loop_while!(y, x)
+    I = @index(Global, Linear)
+    s = zero(eltype(y))
+    while s < 2
+        s = @inbounds s * (1 + x[I]^2) + x[I]
+    end
+    @inbounds y[I] = s
+end
+
+function loop_argument_caller(y, x, N, backend)
+    kernel = loop_argument!(backend)
+    kernel(y, x, N, ndrange = size(y))
+    KernelAbstractions.synchronize(backend)
+    return
+end
+
+function loop_while_caller(y, x, backend)
+    kernel = loop_while!(backend)
+    kernel(y, x, ndrange = size(y))
+    KernelAbstractions.synchronize(backend)
+    return
+end
+
+function loop_argument_adjoint(x, N)
+    s, ds = zero(x), zero(x)
+    for _ in 1:N
+        ds = ds * (1 - x^2) - 2 * s * x + 1
+        s = s * (1 - x^2) + x
+    end
+    return ds
+end
+
+# For back ends where the rule allocates the tape of the kernel before the launch, which
+# needs an Enzyme with `set_preallocated_tape`
+function enzyme_preallocated_tape_testsuite(backend, ArrayT, T = Float64)
+    @testset "preallocated tape" begin
+        x = ArrayT{T}(undef, 16)
+        dx = ArrayT{T}(undef, 16)
+        y = ArrayT{T}(undef, 16)
+        dy = ArrayT{T}(undef, 16)
+        x0 = collect(range(T(0.3), T(0.9), length = 16))
+
+        # The size of the tape follows the trip count; none is needed without iterations
+        @testset "trip count $N" for N in (0, 1, 7, 100)
+            copyto!(x, x0)
+            fill!(dx, 0)
+            fill!(dy, 1)
+            Enzyme.autodiff(
+                Reverse, loop_argument_caller, Duplicated(y, dy), Duplicated(x, dx),
+                Const(N), Const(backend())
+            )
+            @test Array(dx) ≈ loop_argument_adjoint.(x0, N)
+        end
+
+        # The size of the tape has to be known before the launch
+        copyto!(x, x0)
+        fill!(dx, 0)
+        fill!(dy, 1)
+        @test_throws "cannot preallocate" Enzyme.autodiff(
+            Reverse, loop_while_caller, Duplicated(y, dy), Duplicated(x, dx), Const(backend())
+        )
+    end
+    return
+end
