@@ -1,6 +1,7 @@
 # Larger kernels, and sequences of them, taken from applications
 
 include("dgsem.jl")
+include("community.jl")
 
 
 ## DGSEM volume integrals, Float64 with 4 nodes per direction (see dgsem.jl)
