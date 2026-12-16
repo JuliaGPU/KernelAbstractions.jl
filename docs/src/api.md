@@ -77,6 +77,7 @@ KernelAbstractions.Kernel
 KernelAbstractions.workgroupsize
 KernelAbstractions.ndrange
 KernelAbstractions.backend
+KernelAbstractions.compile
 ```
 
 ### Index loops

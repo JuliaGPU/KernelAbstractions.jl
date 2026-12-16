@@ -102,9 +102,15 @@ Core.kwcall(kwargs::NamedTuple, obj::Kernel{<:KI.Backend}, args::Vararg{Any, N})
     Base.issingletontype(F) ? similar(obj, nothing) : obj
 
 function launch_tuple(obj::Kernel, args::Tuple; ndrange = nothing, workgroupsize = nothing)
+    given = (ndrange, workgroupsize)
     skip, ndrange, workgroupsize, iterspace = launch_setup(sizes_only(obj), ndrange, workgroupsize)
-    # nothing to launch (or compile) for an empty ndrange
-    skip && return nothing
+    if skip
+        # nothing to launch for an empty ndrange, and normally nothing to compile either.
+        # a precompile workload however launches kernels to cache them for later launches,
+        # which don't have to be empty (hidden from inference, see below)
+        generating_output() && Base.inferencebarrier(compile_skipped)(obj, args, given...)
+        return nothing
+    end
 
     # launch on an N-d grid, computing indices in a narrow type, if possible. this doesn't
     # depend on the tuned workgroup size, so the context (and thus the kernel) doesn't either.
@@ -119,6 +125,76 @@ function launch_tuple(obj::Kernel, args::Tuple; ndrange = nothing, workgroupsize
         # the other modes are rare: hide the callee from inference, so that it doesn't
         # analyze the whole launch chain for each of them when compiling every kernel
         Base.inferencebarrier(launch_kernel)(obj, launch, ndrange, workgroupsize, iterspace, args)
+    end
+    return nothing
+end
+
+"""
+    KernelAbstractions.compile(kernel, args...; ndrange = nothing, workgroupsize = nothing)
+
+Compile `kernel` for a launch with the arguments `args`, without launching it. A later
+launch with arguments of the same types, e.g. `kernel(args...; ndrange)`, uses the compiled
+kernel. The keyword arguments are those of the launch. Only the types of `args` matter, and
+the `ndrange` may be empty: a compiled kernel doesn't depend on the extents of the `ndrange`
+(unless the kernel has a static one), as long as the iteration space fits the launch grid
+of the backend (see [`select_launch`](@ref)).
+
+This is for kernels that a precompile workload can't launch, e.g. because launching them
+has side effects, or because the workload has no data for them. Whether the compiled
+kernel ends up in a package image is up to the backend.
+
+A launch with an empty `ndrange` doesn't run or compile anything, except while Julia
+generates a package image (or a system image), where it compiles the kernel as this
+function does. So a precompile workload also covers the kernels whose `ndrange` happens to
+be empty in the workload. A kernel that fails to compile there is reported with a warning.
+
+!!! note
+    On the CPU backend, a launch runs a kernel without bounds checks if its workgroups
+    cover the `ndrange` exactly. This function compiles the variant that a launch over
+    `ndrange` uses, and both variants if the `ndrange` is empty.
+"""
+function compile(
+        obj::Kernel{<:KI.Backend}, args::Vararg{Any, N};
+        ndrange = nothing, workgroupsize = nothing
+    ) where {N}
+    compile_tuple(obj, args, ndrange, workgroupsize)
+    return nothing
+end
+
+# the part of `launch_tuple` and `launch_kernel` up to the compiled kernel
+@noinline function compile_tuple(obj::Kernel, args::Tuple, ndrange, _workgroupsize)
+    empty, ndrange, _workgroupsize, iterspace = launch_setup(sizes_only(obj), ndrange, _workgroupsize)
+    launch = select_launch(sizes_only(obj), _workgroupsize, iterspace)
+    b = backend(obj)
+    ctx = mkcontext(obj, ndrange, iterspace, launch; subgroups = kernel_subgroups(obj))
+    _, tt = prepare_arguments(b, obj.f, ctx, args)
+    if !skip_bounds_check(b)
+        KI.kernel_function(b, obj.f, tt; compiler_options(obj)...)
+    elseif empty
+        # which variant a launch uses depends on the extents of its ndrange
+        kernel_function_as(b, obj.f, tt, tt; compiler_options(obj)...)
+        kernel_function_as(b, obj.f, without_bounds_check(tt), tt; compiler_options(obj)...)
+    else
+        tuned = workgroupsize(obj) <: DynamicSize && _workgroupsize === nothing
+        range = something(ndrange, static_ndrange(obj))
+        unchecked, _, _ = expect_coverage(b, launch, range, iterspace, tuned)
+        compiled_tt = unchecked ? without_bounds_check(tt) : tt
+        kernel_function_as(b, obj.f, compiled_tt, tt; compiler_options(obj)...)
+    end
+    return nothing
+end
+
+# whether Julia generates a package image or a system image, i.e. whether the code that
+# runs is (part of) a precompile workload
+generating_output() = ccall(:jl_generating_output, Cint, ()) == 1
+
+# compile a kernel whose launch was skipped. this only saves a compilation later: a kernel
+# that fails to compile doesn't fail the launch, which doesn't run it
+@noinline function compile_skipped(obj::Kernel, args::Tuple, ndrange, workgroupsize)
+    try
+        compile_tuple(obj, args, ndrange, workgroupsize)
+    catch err
+        @warn "Failed to compile a kernel launched with an empty ndrange during precompilation" kernel = obj.f exception = (err, catch_backtrace())
     end
     return nothing
 end
