@@ -269,6 +269,32 @@ end
     @test sprint(show, POCL.CLDeviceArray((4,), ptr)) == "4-element device array at $ptr"
 end
 
+@testset "POCL device array constructors" begin
+    ptr = reinterpret(Core.LLVMPtr{Float32, POCL.AS.CrossWorkgroup}, C_NULL)
+    # dimensions of different integer types
+    for dims in ((2, 3), (UInt8(2), UInt8(3)), (Int32(2), UInt8(3)))
+        @test size(POCL.CLDeviceArray(dims, ptr)) === (2, 3)
+        @test size(POCL.CLDeviceArray{Float32}(dims, ptr)) === (2, 3)
+        @test size(POCL.CLDeviceArray{Float32, 2}(dims, ptr)) === (2, 3)
+        @test size(POCL.CLDeviceArray{Float32, 2, POCL.AS.CrossWorkgroup}(dims, ptr)) === (2, 3)
+    end
+end
+
+@kernel function localmem_mixed_dims(A)
+    i = @index(Local, Linear)
+    lmem = @localmem Int (Int32(4), 0x04)
+    lmem[i] = i
+    @synchronize
+    A[i] = lmem[17 - i] + size(lmem, 2)
+end
+
+@testset "POCL @localmem with mixed integer dimensions" begin
+    A = zeros(Int, 16)
+    localmem_mixed_dims(POCLBackend(), 16)(A, ndrange = 16)
+    synchronize(POCLBackend())
+    @test A == (16:-1:1) .+ 4
+end
+
 # `@Const` arguments are constified by the launch, using the mask of the kernel method
 # that is called
 @kernel function const_seen!(out, @Const(B::AbstractVector))
