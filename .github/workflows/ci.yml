@@ -104,6 +104,46 @@ jobs:
         with:
           annotate: true
 
+  pocl_next:
+    # pocl_standalone_next_jll is the experimental PoCL build (currently on LLVM 23), where
+    # changes are tried before they move into pocl_standalone_jll. It ships the same library
+    # under the same product name, so we point pocl_standalone_jll's `libpocl_path`
+    # preference at it instead of changing the package's dependency.
+    name: PoCL next
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.13']
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macOS-15, windows-2022]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      # see the CI job
+      - name: Dev KernelInterface
+        shell: bash
+        run: julia -e 'using Pkg; Pkg.activate("."); Pkg.develop(; path="lib/KernelInterface")'
+      # Pkg.test takes the preferences of the test project into its sandbox
+      - name: Use pocl_standalone_next_jll
+        shell: julia --color=yes {0}
+        run: |
+          using Pkg, TOML
+          Pkg.activate(; temp = true)
+          Pkg.add("pocl_standalone_next_jll")
+          using pocl_standalone_next_jll
+          path = pocl_standalone_next_jll.libpocl_path
+          @info "Using pocl_standalone_next_jll" version = pkgversion(pocl_standalone_next_jll) path
+          open(joinpath("test", "LocalPreferences.toml"), "w") do io
+              TOML.print(io, Dict("pocl_standalone_jll" => Dict("libpocl_path" => path)))
+          end
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          annotate: true
+
   KernelInterface:
     name: KernelInterface
     runs-on: ${{ matrix.os }}
