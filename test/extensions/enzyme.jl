@@ -1,4 +1,5 @@
 using Test
+using Adapt
 using Enzyme
 using KernelAbstractions
 
@@ -48,6 +49,27 @@ end
 function affine_caller(A, p, backend)
     kernel = affine!(backend)
     kernel(A, p, ndrange = size(A))
+    KernelAbstractions.synchronize(backend)
+    return
+end
+
+# An array together with scalars. Enzyme passes such an argument to the rule of the launch as
+# `MixedDuplicated`: the array has a shadow, and the scalars have adjoints.
+struct AffineArray{A, T}
+    data::A
+    params::AffineParams{T}
+end
+Adapt.@adapt_structure AffineArray
+
+@kernel function affine_copy!(B, a)
+    I = @index(Global, Linear)
+    @inbounds B[I] = a.params.scale * a.data[I] + a.params.offset
+end
+
+# `a` is a `Ref`, so that it can be `Duplicated`
+function affine_copy_caller(B, a, backend)
+    kernel = affine_copy!(backend)
+    kernel(B, a[], ndrange = size(B))
     KernelAbstractions.synchronize(backend)
     return
 end
@@ -129,6 +151,40 @@ function enzyme_testsuite(backend, ArrayT, supports_reverse = true, T = Float64)
             @test dp.offset ≈ 64
             @test dp.n == 0
             @test all(dA .≈ 2)
+
+            # Mixed arguments: the shadow of the array, and the sum over the work-items for
+            # the scalars, added to the shadow that the caller passed
+            A .= (1:1:64)
+            dA .= 0
+            B = similar(A)
+            dB = similar(A)
+            dB .= 1
+            a = Ref(AffineArray(A, AffineParams{T}(2, 1, 3)))
+            da = Ref(AffineArray(dA, AffineParams{T}(0, 10, 0)))
+
+            Enzyme.autodiff(Reverse, affine_copy_caller, Duplicated(B, dB), Duplicated(a, da), Const(backend()))
+
+            @test all(B .≈ (3:2:129))
+            @test all(dA .≈ 2)
+            @test da[].data === dA
+            @test da[].params.scale ≈ sum(1:1:64)
+            @test da[].params.offset ≈ 10 + 64
+            @test da[].params.n == 0
+
+            # Many work-items accumulate into the adjoints of the scalars concurrently
+            C .= 1
+            dC .= 0
+            D = similar(C)
+            dD = similar(C)
+            dD .= 1
+            c = Ref(AffineArray(C, AffineParams{T}(2, 1, 3)))
+            dc = Ref(AffineArray(dC, AffineParams{T}(0, 0, 0)))
+
+            Enzyme.autodiff(Reverse, affine_copy_caller, Duplicated(D, dD), Duplicated(c, dc), Const(backend()))
+
+            @test all(dC .≈ 2)
+            @test dc[].params.scale ≈ 2^16
+            @test dc[].params.offset ≈ 2^16
 
             # The strong zero setting is passed on to the kernel: the adjoint of `A[I] * B`
             # with `B = Inf` and a zero adjoint of the result is `0 * Inf = NaN` without it
