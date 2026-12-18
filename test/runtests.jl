@@ -662,6 +662,32 @@ end
     end
 end
 
+@testset "POCL host kernels of earlier work-group sizes" begin
+    # launches at a work-group size used before must not wait for the kernel's lock, which a
+    # launch at a new size holds while it creates that size's host kernel (#1020)
+    mod = @eval module $(gensym())
+    using KernelAbstractions.POCL
+    function kernel(A)
+        i = POCL.get_global_id()
+        A[i] += 1
+        return
+    end
+    end
+    A = zeros(Float32, 8)
+    kernel = POCL.clfunction(mod.kernel, POCL.argument_types((A,)))
+    sizes(n) = (; global_size = (8, 1, 1), local_size = (n, 1, 1))
+    h4 = POCL.host_kernel(kernel, sizes(4), nothing)
+    h8 = POCL.host_kernel(kernel, sizes(8), nothing)
+    @test h4 !== nothing && h8 !== nothing && h4 !== h8
+    found = @lock kernel.fun.lock begin
+        lookup = Threads.@spawn POCL.host_kernel(kernel, sizes(4), nothing)
+        timedwait(() -> istaskdone(lookup), 5) === :ok ? fetch(lookup) : nothing
+    end
+    @test found === h4
+    h2 = POCL.host_kernel(kernel, sizes(2), nothing)
+    @test h2 !== nothing && POCL.host_kernel(kernel, sizes(2), nothing) === h2
+end
+
 @testset "POCL small host launches" begin
     if POCL.device_limits().compute_units > 1
         mod = @eval module $(gensym())

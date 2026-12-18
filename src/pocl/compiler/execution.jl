@@ -520,24 +520,32 @@ end
 @noinline function host_kernel(k::cl.Kernel, local_size::Dims{3}, rng_state::Bool)
     h = Base.@atomic :acquire k.host_kernel
     if h === nothing || h.local_size != local_size
+        h = find_host_kernel(Base.@atomic(:acquire, k.host_kernels), local_size)
+    end
+    if h === nothing
         h = host_kernel_slow(k, local_size, rng_state)
     end
     return h.id == C_NULL ? nothing : h
 end
 
-@noinline function host_kernel_slow(k::cl.Kernel, local_size::Dims{3}, rng_state::Bool)
-    h = @lock k.lock begin
-        i = findfirst(h -> h.local_size == local_size, k.host_kernels)
-        if i === nothing
-            h = create_host_kernel(k, local_size, rng_state)
-            push!(k.host_kernels, h)
-            h
-        else
-            k.host_kernels[i]
-        end
+function find_host_kernel(hs::Vector{cl.HostKernelHandle}, local_size::Dims{3})
+    for h in hs
+        h.local_size == local_size && return h
     end
-    Base.@atomic :release k.host_kernel = h
-    return h
+    return nothing
+end
+
+@noinline function host_kernel_slow(k::cl.Kernel, local_size::Dims{3}, rng_state::Bool)
+    return @lock k.lock begin
+        hs = Base.@atomic :monotonic k.host_kernels
+        h = find_host_kernel(hs, local_size)
+        if h === nothing
+            h = create_host_kernel(k, local_size, rng_state)
+            Base.@atomic :release k.host_kernels = [hs; h]
+            Base.@atomic :release k.host_kernel = h
+        end
+        h
+    end
 end
 
 # with `k.lock` held
