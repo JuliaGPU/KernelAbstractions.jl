@@ -31,9 +31,9 @@ the kernel has a static workgroup size, or the keyword `groupsize` gives an uppe
 number of work-items per workgroup (a constant, e.g. a literal or a type parameter of the
 kernel). `groupsize` only sizes that storage; it doesn't set the launch's workgroup size.
 
-On backends with sub-groups, KernelAbstractions reduces the values of every sub-group with
-[`KernelInterface.sub_group_reduce`](@ref) first, if the backend can shuffle values of the
-type of `neutral`.
+On backends where sub-groups make this faster, KernelAbstractions reduces the values of every
+sub-group with [`KernelInterface.sub_group_reduce`](@ref) first, if the backend can shuffle
+values of the type of `neutral`.
 
 ```julia
 @kernel function sum_kernel!(out, @Const(x))

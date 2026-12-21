@@ -235,6 +235,10 @@ end
   compiled once). This lets PoCL vectorize kernels better: an axpy over 10⁵ elements on one
   thread took about 15% longer than a serial loop, rather than 3× (x86) to 7× (Apple M1) as
   long. `muladd` is computed with fused multiply-adds on CPUs that have them.
+- On the `CPU` backend, `@groupreduce` reduces in local memory instead of with sub-group
+  reductions and shuffles, each of which PoCL executes as a work-group barrier. The
+  `@groupreduce` kernels of the benchmark suite run 2.2 to 4.8 times as fast on an Apple M1
+  and an AMD EPYC 7402.
 - KernelAbstractions now requires KernelInterface 0.5, where
   `KernelInterface.sub_group_size(backend)` throws an error. Code that needs the width on the
   host must request it when constructing the kernel, e.g.

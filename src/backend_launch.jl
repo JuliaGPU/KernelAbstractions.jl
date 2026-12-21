@@ -25,7 +25,8 @@ mkcontext(kernel::Kernel, _ndrange, iterspace, launch; subgroups = nothing) =
 The sub-group capabilities of the backend of `kernel` that its work-group collectives can
 use, a [`SubgroupCapabilities`](@ref), or `nothing` if the backend has none, or if the kernel
 doesn't use collectives (which doesn't depend on the backend, so that launching other
-kernels doesn't query it).
+kernels doesn't query it). Backends whose collectives are faster without sub-groups override
+this to return `nothing`.
 """
 kernel_subgroups(kernel::Kernel) =
     uses_collectives(kernel.f) ? subgroup_capabilities(backend(kernel)) : nothing

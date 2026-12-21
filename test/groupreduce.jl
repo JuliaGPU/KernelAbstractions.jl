@@ -154,11 +154,13 @@ function groupreduce_testsuite(backend, AT)
         @test shuffleable(Tuple{Float32, Int32}) == (sub_groups && KI.supports_shuffle(b, Float32))
         @test !shuffleable(TreeFloat)
         @test !shuffleable(Ref{Int})
-        # kernels without collectives don't query the capabilities
-        @test KernelAbstractions.kernel_subgroups(groupreduce_static!(b, 64)) == caps
-        @test KernelAbstractions.kernel_subgroups(groupscan!(b, 64)) == caps
+        # the CPU backend has sub-groups, but its collectives don't use them
+        used = b isa KernelAbstractions.POCLBackend ? nothing : caps
+        @test KernelAbstractions.kernel_subgroups(groupreduce_static!(b, 64)) == used
+        @test KernelAbstractions.kernel_subgroups(groupscan!(b, 64)) == used
         @test KernelAbstractions.uses_collectives(groupreduce_static!(b, 64).f)
-        # also for a kernel without arguments, whose function takes a single argument
+        # kernels without collectives don't query the capabilities, also a kernel without
+        # arguments, whose function takes a single argument
         @test !KernelAbstractions.uses_collectives(groupreduce_noargs!(b).f)
     end
 
