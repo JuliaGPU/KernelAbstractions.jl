@@ -81,8 +81,8 @@ function __kernel(expr, __source__::LineNumberNode, __module__::Module, force_in
 
     # Properties of the kernel are methods of its function, rather than of a function of
     # KernelAbstractions, so that a kernel can also be defined in a local scope. Like the
-    # constructors, they are defined with the first method of the kernel, since a method can't
-    # be overwritten during precompilation.
+    # constructors, they are defined with the first method of the kernel during precompilation,
+    # which can't overwrite a method.
     queries = Any[]
     if find_collective(def[:body])
         # see `uses_collectives`
@@ -90,9 +90,12 @@ function __kernel(expr, __source__::LineNumberNode, __module__::Module, force_in
     end
 
     # create constructor functions
+    # Outside precompilation, every method of the kernel (re)defines them: Revise collects the
+    # methods of a revised file by running its definitions, and deletes those it doesn't see,
+    # so a guard on `@isdefined` would delete the constructors of a kernel it already defined.
     _name = Symbol(:_, name)
     constructors = quote
-        if $(name isa Symbol ? :(!@isdefined($name)) : true)
+        if $(name isa Symbol ? :(!@isdefined($name) || ccall(:jl_generating_output, Cint, ()) == 0) : true)
             function $_name(dev::Dev, sz::S, range::NDRange) where {Dev, S <: $_Size, NDRange <: $_Size}
                 return $construct(dev, sz, range, $gpu_name)
             end

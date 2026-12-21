@@ -28,6 +28,61 @@ end
     @test KernelAbstractions.precompiled_launch[] skip = !workloads
 end
 
+@testset "Constructors outlive a re-evaluation" begin
+    # Revise collects the methods of a revised file by running its definitions, and deletes
+    # those it doesn't see, so each evaluation of a kernel must define its constructors.
+    mod = Module()
+    @eval mod using KernelAbstractions
+    definition = :(
+        @kernel function set_one!(A)
+            A[@index(Global)] = 1
+        end
+    )
+    Core.eval(mod, definition)
+    Base.invokelatest(() -> foreach(Base.delete_method, methods(mod.set_one!)))
+    # `hasmethod` reads the running task's world, so check from a newer one
+    @test !Base.invokelatest(() -> hasmethod(mod.set_one!, Tuple{Any}))
+    Core.eval(mod, definition)
+    A = zeros(Int, 4)
+    Base.invokelatest() do
+        @test hasmethod(mod.set_one!, Tuple{Any})
+        mod.set_one!(POCLBackend())(A; ndrange = length(A))
+        synchronize(POCLBackend())
+    end
+    @test all(==(1), A)
+end
+
+@testset "Precompiling two methods of a kernel" begin
+    # precompilation can't overwrite a method, so only the first method defines the constructors
+    mktempdir() do dir
+        mkpath(joinpath(dir, "TwoMethodKernel", "src"))
+        write(
+            joinpath(dir, "TwoMethodKernel", "src", "TwoMethodKernel.jl"),
+            """
+            module TwoMethodKernel
+            using KernelAbstractions
+            @kernel function set!(A)
+                A[@index(Global)] = 1
+            end
+            @kernel function set!(A, x)
+                A[@index(Global)] = x
+            end
+            end
+            """
+        )
+        julia = Cmd(filter(arg -> !startswith(arg, "--code-coverage"), Base.julia_cmd().exec))
+        # a failed precompilation still loads the package, so check that its cache exists
+        script = """
+        push!(LOAD_PATH, $(repr(dir)))
+        using TwoMethodKernel
+        exit(Base.isprecompiled(Base.PkgId(TwoMethodKernel)) ? 0 : 1)
+        """
+        cmd = `$julia --startup-file=no --project=$(Base.active_project()) -e $script`
+        depot = join([dir; DEPOT_PATH], Sys.iswindows() ? ';' : ':')
+        @test success(pipeline(addenv(cmd, "JULIA_DEPOT_PATH" => depot); stdout, stderr))
+    end
+end
+
 KernelAbstractions.versioninfo(POCLBackend())
 @info "Configuration" pocl = KernelAbstractions.POCL.nanoOpenCL.pocl_standalone_jll.libpocl
 
