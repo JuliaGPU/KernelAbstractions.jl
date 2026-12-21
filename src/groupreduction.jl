@@ -33,7 +33,7 @@ kernel). `groupsize` only sizes that storage; it doesn't set the launch's workgr
 
 On backends with sub-groups, KernelAbstractions reduces the values of every sub-group with
 [`KernelInterface.sub_group_reduce`](@ref) first, if the backend can shuffle values of the
-type of `neutral`.
+type of `neutral`. The `CPU` backend reduces in local memory only.
 
 ```julia
 @kernel function sum_kernel!(out, @Const(x))
@@ -307,7 +307,8 @@ The sub-group capabilities of a backend that the work-group collectives use, pas
 kernel in its [`CompilerMetadata`](@ref): the backend supports sub-groups and shuffles of
 `UInt32` values (and thus of other integer-like values, as words), and of `Float16`,
 `Float32` and `Float64` values if `F16`, `F32` and `F64`. Kernels on backends without these
-capabilities get `nothing` instead.
+capabilities get `nothing` instead, as do kernels on backends whose sub-groups the
+collectives shouldn't use (the `CPU` backend).
 """
 struct SubgroupCapabilities{F16, F32, F64} end
 

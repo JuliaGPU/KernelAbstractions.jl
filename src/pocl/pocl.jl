@@ -90,7 +90,7 @@ function Session()
         compute_units = min(Int(device.max_compute_units), Threads.nthreads(:default)),
         # what kernels report, unless PoCL chose another for them
         preferred_work_group_size_multiple = Int(device.preferred_work_group_size_multiple),
-        # collectives check these on every launch
+        # `KI.supports_float64` and `KI.supports_shuffle` read these
         fp16 = "cl_khr_fp16" in extensions,
         fp64 = "cl_khr_fp64" in extensions,
     )
