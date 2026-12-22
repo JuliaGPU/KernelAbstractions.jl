@@ -2004,6 +2004,122 @@ end
     end
 end
 
+# a back-end that records the types its kernels are compiled for
+struct RecordingBackend <: KernelAbstractions.GPU
+    fail::Bool
+end
+const RECORDED = Any[]
+KI.argconvert(::RecordingBackend, x) = x
+function KI.kernel_function(b::RecordingBackend, f, ::Type{TT}; kwargs...) where {TT}
+    b.fail && error("this kernel doesn't compile")
+    push!(RECORDED, (f, TT, (; kwargs...)))
+    return KI.Kernel{RecordingBackend, Nothing}(b, nothing)
+end
+KI.launch(::KI.Kernel{RecordingBackend}, groups, items, args) = nothing
+KI.max_work_group_size(::Union{RecordingBackend, KI.Kernel{RecordingBackend}}) = 1024
+KI.max_work_group_dims(::RecordingBackend) = (1024, 1024, 64)
+KI.max_num_groups(::RecordingBackend) = (2^31 - 1, 65535, 65535)
+KI.launch_configuration(::KI.Kernel{RecordingBackend}; kwargs...) = (; workgroupsize = 256)
+KernelAbstractions.compiler_options(::KernelAbstractions.Kernel{RecordingBackend}) = (; option = 1)
+@testset "compile" begin
+    KA = KernelAbstractions
+    A = zeros(Int, 5, 7)
+    recorded(f) = (empty!(RECORDED); f(); copy(RECORDED))
+
+    # `compile` asks the back-end for the kernel that a launch uses, whatever the extents
+    # of the ndrange
+    backend = RecordingBackend(false)
+    @testset "$name" for (name, kernel, ws) in (
+            ("tuned workgroupsize", mapped_indices!(backend), nothing),
+            ("given workgroupsize", mapped_indices!(backend), (2, 4)),
+            ("static workgroupsize", mapped_indices!(backend, (2, 4)), nothing),
+        )
+        launched = recorded(() -> kernel(A; ndrange = (5, 7), workgroupsize = ws))
+        @test length(launched) == 1
+        @test launched[1][3] == (; option = 1)
+        for dims in ((5, 7), (5, 0), (0, 0), (500, 700))
+            @test recorded(() -> KA.compile(kernel, A; ndrange = dims, workgroupsize = ws)) == launched
+        end
+    end
+    static = mapped_indices!(backend, (2, 4), (5, 7))
+    @test recorded(() -> KA.compile(static, A)) == recorded(() -> static(A))
+    @test length(RECORDED) == 1
+
+    # a launch with an empty ndrange only compiles while Julia generates a package image
+    kernel = mapped_indices!(RecordingBackend(false))
+    @test isempty(recorded(() -> kernel(A; ndrange = (5, 0))))
+    @test !KA.generating_output()
+    @test recorded(() -> KA.compile_skipped(kernel, (A,), (5, 0), nothing)) ==
+        recorded(() -> kernel(A; ndrange = (5, 7)))
+    # where a kernel that doesn't compile is reported, without failing the launch
+    failing = mapped_indices!(RecordingBackend(true))
+    @test_throws "doesn't compile" KA.compile(failing, A; ndrange = (5, 0))
+    @test (@test_logs (:warn, r"Failed to compile a kernel") KA.compile_skipped(failing, (A,), (5, 0), nothing)) === nothing
+end
+
+# the CPU back-end has two variants of a kernel, with and without bounds checks
+@testset "POCL compile" begin
+    mod = @eval module $(gensym())
+    using KernelAbstractions
+    @kernel function set_all!(A, x)
+        I = @index(Global, Linear)
+        @inbounds A[I] = x
+    end
+    end
+    count() = POCL.compilations[]
+    compiled(f) = (n = count(); Base.invokelatest(f); synchronize(CPU()); count() - n)
+    A = zeros(Int, 16)
+
+    # an empty ndrange doesn't tell which variant a launch needs
+    @test compiled(() -> KernelAbstractions.compile(mod.set_all!(CPU()), A, 1; ndrange = 0)) == 2
+    @test all(iszero, A)
+    @test compiled(() -> mod.set_all!(CPU())(A, 1; ndrange = 16)) == 0
+    # (a launch with partial workgroups checks its indices)
+    @test compiled(() -> mod.set_all!(CPU())(A, 2; ndrange = 15, workgroupsize = 4)) == 0
+    @test A == [fill(2, 15); 1]
+    # a given one does
+    @test compiled(() -> KernelAbstractions.compile(mod.set_all!(CPU()), A, 1.0f0; ndrange = 16)) == 1
+    @test compiled(() -> mod.set_all!(CPU())(A, 1.0f0; ndrange = 16)) == 0
+    @test compiled(() -> KernelAbstractions.compile(mod.set_all!(CPU(), 4), A, 0x01; ndrange = 15)) == 1
+    @test compiled(() -> mod.set_all!(CPU(), 4)(A, 0x01; ndrange = 15)) == 0
+    # outside of precompilation, a launch with an empty ndrange doesn't compile
+    @test compiled(() -> mod.set_all!(CPU())(A, 1.0; ndrange = 0)) == 0
+end
+
+# a precompile workload that launches a kernel with an empty ndrange compiles it
+@testset "compile during precompilation" begin
+    mktempdir() do dir
+        name = "EmptyLaunch$(getpid())"
+        mkpath(joinpath(dir, name, "src"))
+        write(
+            joinpath(dir, name, "src", "$name.jl"), """
+            module $name
+            using KernelAbstractions
+            import KernelAbstractions.POCL
+            @kernel function set_all!(A, x)
+                I = @index(Global, Linear)
+                @inbounds A[I] = x
+            end
+            const precompiling = KernelAbstractions.generating_output()
+            n = POCL.compilations[]
+            set_all!(CPU())(zeros(Int, 0), 1; ndrange = 0)
+            const compiled = POCL.compilations[] - n
+            POCL.reset_session_state!()
+            end
+            """
+        )
+        push!(LOAD_PATH, dir)
+        try
+            mod = Base.require(Main, Symbol(name))
+            precompiled = Base.JLOptions().use_compiled_modules == 1
+            @test Base.invokelatest(getglobal, mod, :precompiling) == precompiled
+            @test Base.invokelatest(getglobal, mod, :compiled) == (precompiled ? 2 : 0)
+        finally
+            filter!(!=(dir), LOAD_PATH)
+        end
+    end
+end
+
 @testset "Deprecated GPU alias" begin
     @test KernelAbstractions.GPU === KernelAbstractions.Backend
     @test CPU() isa KernelAbstractions.GPU
