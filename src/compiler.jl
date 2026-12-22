@@ -27,7 +27,15 @@ struct CompilerMetadata{StaticNDRange, CheckBounds, I, NDRange, Iterspace, Launc
     end
 end
 
-# `CartesianIndices` covering a launch `ndrange` (any form accepted by `partition`).
+"""
+    cartesian(ndrange)
+
+The object stored as `ndrange` of a kernel context for a launch `ndrange` in any form accepted
+by [`partition`](@ref): `CartesianIndices` covering the range, or `nothing` for a static one.
+Specialize it together with `partition` for an iteration space of your own, returning an object
+that is usable on the device and supports `Base.in` for a `CartesianIndex`, and define it as the
+identity on that object, see [`NDRange`](@ref KernelAbstractions.NDIteration.NDRange).
+"""
 cartesian(::Nothing) = nothing
 cartesian(ci::CartesianIndices) = ci
 cartesian(n::Integer) = CartesianIndices((Int(n),))
