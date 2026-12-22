@@ -235,6 +235,12 @@ end
   compiled once). This lets PoCL vectorize kernels better: an axpy over 10⁵ elements on one
   thread took about 15% longer than a serial loop, rather than 3× (x86) to 7× (Apple M1) as
   long. `muladd` is computed with fused multiply-adds on CPUs that have them.
+- KernelAbstractions now requires KernelInterface 0.5, where
+  `KernelInterface.sub_group_size(backend)` throws an error. Code that needs the width on the
+  host must request it when constructing the kernel, e.g.
+  `my_kernel(backend, 256; sub_group_size = 16)`. `@groupreduce` and the other collectives
+  need no change. See [Launching kernels](@ref) and
+  [Upgrading from KernelInterface 0.4](@ref).
 
 ## Semantic differences
 

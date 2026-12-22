@@ -272,6 +272,23 @@ kernel = my_kernel(backend, 32, size(A))
 kernel(A)
 ```
 
+All three forms accept a `sub_group_size` keyword, which requests a sub-group width. Use it to
+tune a kernel, or when the host needs to know the width. KernelAbstractions' collectives, such
+as [`@groupreduce`](@ref), work without a request.
+
+For example, this kernel prefers width 16, and leaves the choice to the backend if 16 isn't
+available:
+
+```julia
+sizes = KernelInterface.sub_group_sizes(backend)
+kernel = my_kernel(backend, 256; sub_group_size = 16 in sizes ? 16 : nothing)
+```
+
+If the kernel requires width 16 for correctness, use another implementation when 16 isn't
+available. See [`KernelInterface.sub_group_sizes`](@ref KernelInterface.sub_group_sizes) for
+the guarantee, and [`kernel_function`](@ref KernelInterface.kernel_function) for the errors a
+request can cause.
+
 ### Index ranges
 
 Each entry of `ndrange` is either an extent (indices `1:n`) or a range of indices, so a kernel

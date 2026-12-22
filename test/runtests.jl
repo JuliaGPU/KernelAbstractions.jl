@@ -378,7 +378,7 @@ end
 
 include("bfloat16.jl")
 
-# the sub-group width kernels are compiled for is the one `KI.sub_group_size` reports
+# kernels without a requested sub-group width are compiled for the preferred one
 # (PoCL folds `get_max_sub_group_size` to that constant itself, see pocl/pocl#2375)
 function max_sub_group_size_kernel(out)
     out[1] = KernelAbstractions.KernelInterface.get_max_sub_group_size()
@@ -1952,6 +1952,42 @@ KI.max_work_group_size(::Union{StaticBackend, KI.Kernel{StaticBackend}}) = 1024
 KI.max_work_group_dims(::StaticBackend) = (1024, 1024, 64)
 KI.max_num_groups(::StaticBackend) = (2^31 - 1, 65535, 65535)
 KI.launch_configuration(::KI.Kernel{StaticBackend}; kwargs...) = (; workgroupsize = 256)
+@testset "Kernels in a local scope" begin
+    # every method of the kernel has to be launchable, with and without keywords
+    @kernel function local_kernel!(A)
+        @inbounds A[@index(Global)] = 1
+    end
+    @kernel function local_kernel!(A, x)
+        @inbounds A[@index(Global)] = x
+    end
+    A = zeros(Int, 4)
+    local_kernel!(CPU())(A; ndrange = length(A))
+    synchronize(CPU())
+    @test all(==(1), A)
+    W = first(KernelInterface.sub_group_sizes(CPU()))
+    local_kernel!(CPU(), 2; sub_group_size = W)(A, 2; ndrange = length(A))
+    synchronize(CPU())
+    @test all(==(2), A)
+end
+
+# bindings of the caller that the code `@kernel` generates could pick up
+module ShadowedBindings
+    using KernelAbstractions
+    const Any = Int
+    const Vararg = Int
+    const Integer = Int
+    @kernel function set_one!(A)
+        @inbounds A[@index(Global)] = 1
+    end
+end
+
+@testset "Kernels in a module that shadows Base's types" begin
+    A = zeros(Int, 4)
+    ShadowedBindings.set_one!(CPU(), 2, (4,))(A)
+    synchronize(CPU())
+    @test all(==(1), A)
+end
+
 @testset "Kernel type is inferred" begin
     KA = KernelAbstractions
     kernel = mapped_indices!(StaticBackend())
