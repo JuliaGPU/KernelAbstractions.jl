@@ -265,17 +265,13 @@ supports_float64(::Backend) = false
 """
     supports_subgroups(::Backend)::Bool
 
-Whether kernels on the active device support sub-groups with a fixed width
-[`sub_group_size`](@ref): the sub-group queries ([`get_sub_group_size`](@ref) etc.),
-[`sub_group_barrier`](@ref), and the votes [`sub_group_any`](@ref), [`sub_group_all`](@ref)
-and, for widths of at most 64, [`sub_group_ballot`](@ref). Which types the shuffles support
-is queried separately with [`supports_shuffle`](@ref).
+Whether kernels on the active device support the sub-group queries,
+[`sub_group_barrier`](@ref), [`sub_group_any`](@ref), [`sub_group_all`](@ref) and, for widths
+of at most 64, [`sub_group_ballot`](@ref).
 
-Which work-items form a sub-group is unspecified, unless
-[`supports_linear_subgroups`](@ref) returns `true`, and the communication functions have to
-be executed in control flow that is uniform over the work-group, unless
-[`supports_independent_subgroups`](@ref) returns `true`. See [Sub-groups](@ref ki_subgroups)
-for the layout and participation guarantees.
+Use [`supports_shuffle`](@ref) to check shuffle support for a type, and
+[`sub_group_sizes`](@ref) to find the widths the host can request. See
+[Sub-groups](@ref ki_subgroups) for the layout and participation rules.
 
 !!! note
     Backend implementations **must** implement this function if they support sub-groups.
@@ -286,14 +282,17 @@ supports_subgroups(::Backend) = false
 """
     supports_linear_subgroups(::Backend)::Bool
 
-Whether the active device forms sub-groups from consecutive work-items, for every kernel and
-launch with a 1-D work-group or one whose x extent is a multiple of the sub-group width `W`
-([`sub_group_size`](@ref)): then the work-item with the linear local index `lin` (x
-fastest, see [`get_local_id`](@ref)) is in sub-group `fld(lin - 1, W) + 1`, at lane
-`mod(lin - 1, W) + 1`, the sub-group ids are `1:cld(n, W)` for a work-group of `n`
-work-items, and only the last sub-group can be partial. In particular, a 1-D work-group of at
-most `W` work-items is a single sub-group. It promises nothing about other work-group shapes.
-Implies [`supports_subgroups`](@ref).
+Whether the active device forms sub-groups from consecutive work-items in every 1-D
+work-group, and in every work-group whose x extent is a multiple of the sub-group width `W`
+of the launch ([`get_max_sub_group_size`](@ref)). Implies [`supports_subgroups`](@ref).
+
+With `(; x, y, z) = get_local_id()` and `size = get_local_size()`, the linear local index is
+`lin = x + (y - 1) * size.x + (z - 1) * size.x * size.y`. The work-item is in sub-group
+`fld(lin - 1, W) + 1`, at lane `mod(lin - 1, W) + 1`.
+
+The sub-group ids are `1:cld(n, W)` for a work-group of `n` work-items, and only the last
+sub-group can be partial, so a 1-D work-group of at most `W` work-items is a single sub-group.
+Other work-group shapes have no guaranteed layout.
 
 Code needs this when it relates local ids to lanes: e.g. stencils that shuffle values between
 neighbouring work-items, transposes through shuffles, or work-group scans built from

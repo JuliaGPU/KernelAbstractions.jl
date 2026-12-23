@@ -240,6 +240,12 @@ end
   operations, since PoCL executes each of those as a work-group barrier. The `@groupreduce`
   kernels of the benchmark suite run 2.1 to 4.8 times as fast on an Apple M1 and an AMD
   EPYC 7402.
+- KernelAbstractions now requires KernelInterface 0.5, where
+  `KernelInterface.sub_group_size(backend)` throws an error. Code that needs the width on the
+  host must request it when constructing the kernel, e.g.
+  `my_kernel(backend, 256; sub_group_size = 16)`. `@groupreduce` and the other collectives
+  need no change. See [Launching kernels](@ref) and
+  [Upgrading from KernelInterface 0.4](@ref).
 
 ## Semantic differences
 

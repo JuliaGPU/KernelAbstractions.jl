@@ -77,7 +77,7 @@ What a backend implements, at a glance. The docstrings below have the details.
 | **Capabilities** | | [`supports_float64`](@ref), [`supports_atomics`](@ref), [`supports_unified`](@ref), [`supports_subgroups`](@ref), [`supports_linear_subgroups`](@ref), [`supports_independent_subgroups`](@ref), [`supports_partitionable_subgroups`](@ref) (all `false`), [`supports_shuffle`](@ref) (`false` unless derived from the natively supported types, see its docstring) |
 | **Compilation** | [`argconvert`](@ref), [`kernel_function`](@ref), [`launch`](@ref) | |
 | **Device** | [`get_local_id`](@ref), [`get_group_id`](@ref), [`get_local_size`](@ref), [`get_num_groups`](@ref), [`localmemory`](@ref), [`barrier`](@ref) | [`get_global_id`](@ref), [`get_global_size`](@ref) (derived from the primitive queries), [`_print`](@ref KernelInterface._print) (host `print`) |
-| **Sub-groups** | if `supports_subgroups`: [`sub_group_size`](@ref), the sub-group queries, [`sub_group_barrier`](@ref), [`sub_group_any`](@ref), [`sub_group_all`](@ref), and [`sub_group_ballot`](@ref) for widths of at most 64; if `supports_shuffle(backend, T)`: [`shfl`](@ref), [`shfl_down`](@ref), [`shfl_up`](@ref), [`shfl_xor`](@ref) for the primitive `T` supported natively, including `UInt32` | [`sub_group_reduce`](@ref), [`sub_group_scan`](@ref), [`sub_group_exclusive_scan`](@ref) (built on the shuffles); the functions with a `width` (built on those without, or on the ballot); shuffles of other primitive types (as `UInt32` or `UInt64` words) and of structs (packed into `UInt32` words) |
+| **Sub-groups** | the operations covered by [`supports_subgroups`](@ref) and [`supports_shuffle`](@ref), if the backend reports them | [`sub_group_sizes`](@ref) (`()`), the reductions and scans, the functions with a `width`, and shuffles of types without native support (see [Sub-groups](@ref ki_subgroups)) |
 
 Everything else, such as [`zeros`](@ref KernelInterface.zeros), [`ones`](@ref KernelInterface.ones),
 the launch-keyword handling of [`Kernel`](@ref) and [`@launch`](@ref KernelInterface.@launch),
@@ -101,6 +101,35 @@ using Test
 include(joinpath(pkgdir(KernelInterface), "test", "testsuite.jl"))
 Testsuite.testsuite(MyBackend(), MyArray)
 ```
+
+### Upgrading from KernelInterface 0.4
+
+`KI.sub_group_size(backend)` now throws. Its replacement depends on where the width is needed:
+
+- **On the device**, use [`get_max_sub_group_size`](@ref).
+- **On the host**, choose a width from [`sub_group_sizes`](@ref) and request it when compiling
+  the kernel. If the tuple is empty, use an implementation that doesn't need the width on the
+  host.
+
+For example, a reduction that takes a `Val(W)` changes from
+
+```julia
+W = KI.sub_group_size(backend)
+KI.@launch backend reduce_kernel(out, a, Val(W))
+```
+
+to
+
+```julia
+sizes = KI.sub_group_sizes(backend)
+isempty(sizes) && return generic_reduce(out, a)
+W = first(sizes)
+KI.@launch backend sub_group_size=W reduce_kernel(out, a, Val(W))
+```
+
+**Backends** remove their `sub_group_size` method, accept the `sub_group_size` keyword in
+[`kernel_function`](@ref), and implement [`sub_group_sizes`](@ref) if they can guarantee a
+width.
 
 ## Backend hierarchy
 
@@ -148,13 +177,12 @@ get_global_size
 
 ### [Sub-groups](@id ki_subgroups)
 
-Sub-groups are optional ([`supports_subgroups`](@ref)). A work-group is divided into
-sub-groups of at most `W = `[`sub_group_size(backend)`](@ref sub_group_size) work-items, the
-sub-group width. What KernelInterface guarantees, and backends that report sub-group support
-have to ensure:
+On devices with [`supports_subgroups`](@ref), a work-group is divided into sub-groups of at
+most `W` work-items, the width that [`get_max_sub_group_size`](@ref) returns.
+[`sub_group_sizes`](@ref) describes how it is chosen. In every work-group:
 
-- every work-item has a unique `(get_sub_group_id(), get_sub_group_local_id())` pair in its
-  work-group, which doesn't change during the kernel;
+- each work-item has a unique `(get_sub_group_id(), get_sub_group_local_id())` pair, which
+  doesn't change during the kernel;
 - the sub-group ids are `1:get_num_sub_groups()`, and the lanes of a sub-group are
   `1:get_sub_group_size()`.
 
@@ -173,15 +201,10 @@ the sub-group into account.
 
 Backends that guarantee more say so with these queries:
 
-- [`supports_linear_subgroups`](@ref): if the work-group is 1-D, or its x extent is a
-  multiple of `W`, sub-groups are formed from consecutive work-items, x fastest: the
-  work-item with the linear local index
-  `lin = x + (y - 1) * size.x + (z - 1) * size.x * size.y` (for `(; x, y, z) =
-  get_local_id()` and `size = get_local_size()`) is in sub-group `fld(lin - 1, W) + 1`, lane
-  `mod(lin - 1, W) + 1`, and only the last sub-group can be partial. Code that relates local
-  ids to lanes needs this, e.g. stencils exchanging neighbouring values with shuffles. Code
-  that doesn't, like a work-group reduction that stores a result per sub-group, can index
-  those results by `get_sub_group_id()` and combine them using `get_num_sub_groups()`.
+- [`supports_linear_subgroups`](@ref): sub-groups consist of consecutive work-items, for the
+  work-group shapes its docstring lists. A stencil that shuffles values between neighbours
+  needs this. A reduction that stores one result per sub-group doesn't: it can use
+  `get_sub_group_id()` and `get_num_sub_groups()`.
 - [`supports_independent_subgroups`](@ref): the communication functions (shuffles, votes,
   collectives and [`sub_group_barrier`](@ref)) can be executed in control flow that is uniform
   over each sub-group, but differs between the sub-groups of a work-group, e.g. a loop whose
@@ -207,6 +230,17 @@ the others: all its work-items have to execute them together, not in a branch th
 of its lanes take. Without independent sub-groups, all sub-groups of the work-group have to
 execute the same communication functions in the same order. The id and size queries can be
 used anywhere.
+
+#### [Choosing the width](@id ki_subgroup_width)
+
+Requesting a width can improve performance, even if the host doesn't need to know it. Which
+width is fastest depends on the kernel and the device. Intel GPUs, for example, can run
+sub-groups of 8, 16 or 32 work-items. A narrower sub-group can leave more registers per
+work-item and avoid spills, while a wider one can be faster for kernels that do little work
+per work-item.
+
+See [`sub_group_sizes`](@ref) for the guarantee and an example, and
+[Launching kernels](@ref) for how a `@kernel` requests a width.
 
 !!! note "Kernel languages"
     The sub-group functions are meant for kernels written against KernelInterface, and for
@@ -331,7 +365,7 @@ max_work_group_size
 launch_configuration
 max_work_group_dims
 max_num_groups
-sub_group_size
+sub_group_sizes
 multiprocessor_count
 ```
 
@@ -375,13 +409,15 @@ optional methods where it can do better than the fallback. In particular:
    ```
 4. Compute the typed index queries with `% T`, not `T(x)`: a checked conversion leaves
    an error branch in every kernel.
-5. Sub-groups are optional. To support them, report [`supports_subgroups`](@ref) and
-   [`sub_group_size`](@ref), and implement the device functions the
-   [contract](@ref Contract) requires. If the backend has shuffles, implement them only for the
-   primitive types the hardware shuffles natively, including `UInt32`, and report those with
-   [`supports_shuffle`](@ref); KernelInterface shuffles other types as words. It also
-   provides the reductions, scans and functions with a `width`; override those where a
-   native implementation helps, keeping their documented results.
+5. To support sub-groups, implement [`supports_subgroups`](@ref) and the device functions the
+   [contract](@ref Contract) requires, and [`sub_group_sizes`](@ref) if the backend can
+   guarantee a width.
+
+   If the hardware has shuffles, implement them for the primitive types it shuffles natively,
+   including `UInt32`, and report those with [`supports_shuffle`](@ref). KernelInterface
+   shuffles other primitive types as `UInt32` or `UInt64` words, and packs structs into `UInt32`
+   words. It also provides the reductions, scans and functions with a `width`; override those
+   where a native implementation helps, keeping their documented results.
 
    Report linear, independent and partitionable sub-groups only when the backend guarantees
    them. Partitionable sub-groups need every function with a `width`,

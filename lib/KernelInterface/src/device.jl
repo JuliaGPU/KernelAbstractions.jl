@@ -125,25 +125,16 @@ end
 
 ## sub-groups
 
-# Sub-group support is optional, see `supports_subgroups`. A work-group is divided into
-# sub-groups of at most `sub_group_size(backend)` work-items. Which work-items form a
-# sub-group, how many sub-groups there are and which are partial is unspecified (unless
-# `supports_linear_subgroups`), except that `(get_sub_group_id(), get_sub_group_local_id())`
-# is unique within a work-group and doesn't change during the kernel's execution (see the
-# manual).
-#
-# In a partial sub-group, the lanes `get_sub_group_size()+1:get_max_sub_group_size()` have no
-# work-item: shuffles from them give unspecified values, and the votes, `sub_group_reduce` and
-# the scans only take the work-items of the sub-group into account.
+# See the manual for sub-group formation and participation, and `sub_group_sizes` for the
+# width guarantee.
 
 """
     get_sub_group_size([::Type{T}=Int])::T
 
-The number of work-items in the sub-group, at most the sub-group width
+The number of work-items in the sub-group, between 1 and the sub-group width
 ([`get_max_sub_group_size`](@ref)). Which sub-groups have fewer work-items than the width
 is unspecified (unless the layout is linear, see [`supports_linear_subgroups`](@ref)): there
-can be more than one,
-e.g. one per row of a multi-dimensional work-group.
+can be more than one, e.g. one per row of a multi-dimensional work-group.
 
 See [`get_local_id`](@ref) for the supported types `T`.
 
@@ -159,21 +150,20 @@ See [`get_local_id`](@ref) for the supported types `T`.
 """
     get_max_sub_group_size([::Type{T}=Int])::T
 
-The sub-group width (the warp or wavefront size), [`sub_group_size(backend)`](@ref
-sub_group_size) on the host.
+The sub-group width of this launch (the warp or wavefront size). For the number of work-items
+in the caller's sub-group, see [`get_sub_group_size`](@ref). [`sub_group_sizes`](@ref)
+describes how the width is chosen.
 
-Backends should make it a constant of the generated code, so that code depending on it, e.g.
-a loop over the lanes or a shuffle butterfly, is specialized for it; on some, it is only
-folded late in compilation, or not at all. Don't rely on it being known during type
-inference: to pick types or `Val` parameters from the width, e.g. the integer type of a mask
-with a bit per lane, pass [`sub_group_size(backend)`](@ref sub_group_size) from the host.
+The width may only be known late in compilation, or at run time, so don't rely on it during
+type inference. If a type or `Val` parameter depends on it, e.g. the integer type of a mask
+with a bit per lane, request a width and pass it from the host.
 
 See [`get_local_id`](@ref) for the supported types `T`.
 
 !!! note
-    Backend implementations that support sub-groups **must** implement this, and **should**
-    return the width the kernel is compiled for as a constant rather than query the device
-    at run time, so that code depending on it is specialized for the width:
+    Backend implementations that support sub-groups **must** implement this. They **should**
+    return a constant rather than query the device at run time, so that code depending on the
+    width, e.g. a loop over the lanes, is specialized for it:
     ```
     @device_override get_max_sub_group_size(::Type{T})::T where {T}
     ```
@@ -689,7 +679,8 @@ sub-group get the same result. `count_ones(mask)` counts the work-items, and for
 mask, `trailing_zeros(mask) + 1` is the lane of the first one.
 
 All work-items of the sub-group have to execute `sub_group_ballot` together (not in a
-divergent branch); see [`shfl`](@ref). Only sub-groups of at most 64 work-items are supported.
+divergent branch); see [`shfl`](@ref). The sub-group width has to be at most 64: kernels that
+don't request a width have to check [`get_max_sub_group_size`](@ref) first.
 
 It doesn't synchronize memory accesses, see [`sub_group_barrier`](@ref).
 
@@ -713,7 +704,8 @@ with a `width` (see [`shfl`](@ref shfl(::Any, ::Integer, ::Integer))): whether `
 relative to the segment: bit `i - 1` for the `i`-th lane of the segment. Lanes without a
 work-item don't count.
 
-For a `width` smaller than the sub-group width, they need a sub-group width of at most 64.
+For a `width` smaller than the sub-group width, [`get_max_sub_group_size`](@ref) has to be at
+most 64.
 
 !!! note
     Backends **may** implement these. A backend that implements
