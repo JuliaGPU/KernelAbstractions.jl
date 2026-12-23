@@ -402,6 +402,9 @@ KI.supports_independent_subgroups(::POCLBackend) = false
 # PoCL limitation: for the same reason, sub-groups can't be partitioned into segments that
 # diverge
 KI.supports_partitionable_subgroups(::POCLBackend) = false
+# The work-group collectives don't use sub-groups: as every sub-group operation is a
+# work-group barrier, `@groupreduce` is faster in local memory alone
+KA.subgroup_capabilities(::POCLBackend) = nothing
 
 # The types `sub_group_shuffle` supports; other types are shuffled as words. `Float16` and
 # `Float64` are reported as unsupported on devices without `cl_khr_fp16` or `cl_khr_fp64`,

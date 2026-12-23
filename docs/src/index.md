@@ -215,7 +215,8 @@ end
   [Sub-groups](@ref ki_subgroups).
 - [`@groupreduce`](@ref) and [`@groupscan`](@ref) reduce and scan a value over the
   workgroup, on every backend. `@groupreduce` uses sub-groups internally where the backend
-  can shuffle the values. See [Reductions and scans](@ref group_collectives).
+  can shuffle the values, except on the `CPU` backend. See
+  [Reductions and scans](@ref group_collectives).
 
 #### Unreleased
 - The `CPU` backend runs kernels on Julia's threads instead of PoCL's, through PoCL's
@@ -235,6 +236,10 @@ end
   compiled once). This lets PoCL vectorize kernels better: an axpy over 10⁵ elements on one
   thread took about 15% longer than a serial loop, rather than 3× (x86) to 7× (Apple M1) as
   long. `muladd` is computed with fused multiply-adds on CPUs that have them.
+- On the `CPU` backend, `@groupreduce` reduces in local memory instead of with sub-group
+  operations, since PoCL executes each of those as a work-group barrier. The `@groupreduce`
+  kernels of the benchmark suite run 2.1 to 4.8 times as fast on an Apple M1 and an AMD
+  EPYC 7402.
 - KernelAbstractions now requires KernelInterface 0.5, where
   `KernelInterface.sub_group_size(backend)` throws an error. Code that needs the width on the
   host must request it when constructing the kernel, e.g.

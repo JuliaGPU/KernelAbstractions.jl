@@ -145,7 +145,9 @@ function groupreduce_testsuite(backend, AT)
     caps = KernelAbstractions.subgroup_capabilities(b)
 
     @testset "sub-group capabilities" begin
-        sub_groups = KI.supports_subgroups(b) && KI.supports_shuffle(b, UInt32)
+        # the CPU backend has sub-groups, but the collectives don't use them
+        sub_groups = KI.supports_subgroups(b) && KI.supports_shuffle(b, UInt32) &&
+            !(b isa KernelAbstractions.POCLBackend)
         @test (caps !== nothing) == sub_groups
         shuffleable(T) = KernelAbstractions.__shuffleable(caps, T)
         @test shuffleable(Int32) == sub_groups

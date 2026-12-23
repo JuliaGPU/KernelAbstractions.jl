@@ -360,8 +360,7 @@ bench("performance/pocl/parallel/private/across-barrier") do
 end
 
 
-## collectives: a reduction PoCL supports natively, one of a type it doesn't (which goes
-## through shuffles or local memory), and a scan
+## collectives: a reduction of `Float64` values, one of pairs of values, and a scan
 
 @kernel function groupsum!(out, @Const(x))
     i = @index(Global, Linear)

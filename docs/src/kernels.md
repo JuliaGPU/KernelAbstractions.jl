@@ -241,8 +241,9 @@ Both go through local memory, whose size has to be known when the kernel is comp
 kernel without a static workgroup size passes `groupsize`, a constant upper bound on the
 number of work-items per workgroup.
 
-They work on every backend. Where the backend can shuffle the values, `@groupreduce` first
-reduces each sub-group, and then combines those results through local memory.
+They work on every backend. Where the backend can shuffle the values, except on the `CPU`
+backend, `@groupreduce` first reduces each sub-group, and then combines those results
+through local memory.
 KernelAbstractions picks this automatically. The order in which values are combined can
 differ, so floating-point results may vary between backends and launch configurations.
 
