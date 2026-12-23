@@ -2004,6 +2004,32 @@ end
     end
 end
 
+# backends with a field, whose value isn't a constant; one specializes `construct`
+struct FieldBackend <: KernelAbstractions.Backend
+    flag::Bool
+end
+struct ConstructingBackend <: KernelAbstractions.Backend
+    flag::Bool
+end
+KernelAbstractions.construct(
+    ::ConstructingBackend, ::S, ::R, f; sub_group_size = nothing
+) where {S <: KernelAbstractions._Size, R <: KernelAbstractions._Size} = (:constructed, S(), R())
+
+@testset "Kernel constructors with a backend that isn't a constant" begin
+    KA = KernelAbstractions
+    static1(b) = mapped_indices!(b, 8)
+    static2(b) = mapped_indices!(b, (8,), (16,))
+    dynamic(b) = mapped_indices!(b)
+    @test @inferred(static1(FieldBackend(true))) isa KA.Kernel
+    @test @inferred(static2(FieldBackend(true))) isa KA.Kernel
+    @test @inferred(dynamic(FieldBackend(true))) isa KA.Kernel
+    # every constructor goes through `construct`
+    b = ConstructingBackend(true)
+    @test static1(b) == (:constructed, KA.StaticSize{(8,)}(), KA.DynamicSize())
+    @test static2(b) == (:constructed, KA.StaticSize{(8,)}(), KA.StaticSize{(16,)}())
+    @test dynamic(b) == (:constructed, KA.DynamicSize(), KA.DynamicSize())
+end
+
 @testset "Deprecated GPU alias" begin
     @test KernelAbstractions.GPU === KernelAbstractions.Backend
     @test CPU() isa KernelAbstractions.GPU
