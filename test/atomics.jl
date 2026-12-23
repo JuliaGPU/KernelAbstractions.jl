@@ -132,7 +132,7 @@ end
     UnsafeAtomics.add!(p, one(T), UnsafeAtomics.monotonic, UnsafeAtomics.none)
 end
 
-function atomics_testsuite(backend, ArrayT)
+function atomics_testsuite(backend, ArrayT; unsupported_cases::AbstractDict = Dict{Tuple, String}())
     if !KernelAbstractions.supports_atomics(backend())
         @test_skip "Backend does not support atomics"
         return
@@ -142,18 +142,22 @@ function atomics_testsuite(backend, ArrayT)
     KernelAbstractions.supports_float64(backend()) && push!(eltypes, Float64)
 
     @testset "Atomix" begin
-        @testset "atomic add ($T)" for T in eltypes
-            hist = ArrayT(zeros(T, 32))
-            atomix_add!(backend())(hist, ndrange = 1024)
-            synchronize(backend())
-            @test all(Array(hist) .== T(1024 ÷ 32))
+        for T in eltypes
+            case_testset("atomic add ($T)", (:atomix, :add, T), unsupported_cases) do
+                hist = ArrayT(zeros(T, 32))
+                atomix_add!(backend())(hist, ndrange = 1024)
+                synchronize(backend())
+                @test all(Array(hist) .== T(1024 ÷ 32))
+            end
         end
 
-        @testset "atomic max/min ($T)" for T in eltypes
-            A = ArrayT(T[0, typemax(T)])
-            atomix_minmax!(backend())(A, ndrange = 1024)
-            synchronize(backend())
-            @test Array(A) == T[1024, 1]
+        for T in eltypes
+            case_testset("atomic max/min ($T)", (:atomix, :minmax, T), unsupported_cases) do
+                A = ArrayT(T[0, typemax(T)])
+                atomix_minmax!(backend())(A, ndrange = 1024)
+                synchronize(backend())
+                @test Array(A) == T[1024, 1]
+            end
         end
 
         @testset "atomic load/store" begin

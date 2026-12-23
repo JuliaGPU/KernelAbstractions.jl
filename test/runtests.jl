@@ -1915,6 +1915,29 @@ end
 end
 
 struct NewBackend <: KernelAbstractions.Backend end
+
+@testset "Unsupported test cases" begin
+    add, minmax = (:atomix, :add, Float64), (:atomix, :minmax, Float64)
+    mandatory = (:atomix, :minmax, Float32)
+
+    rules = Dict(minmax => "no CAS", mandatory => "not optional")
+    @test Testsuite.skip_reason(add, rules) === nothing
+    @test Testsuite.skip_reason(minmax, rules) == "no CAS"
+    @test Testsuite.skip_reason(mandatory, rules) === nothing
+    @test Testsuite.skip_reason(add, Dict(add => "no fadd")) == "no fadd"
+
+    # rejected before running any test, also without support for atomics or `Float64`
+    validate(unsupported_cases) =
+        Testsuite.testsuite(NewBackend, "New", @__MODULE__, Array, Array; unsupported_cases)
+    for case in ((:atomix, :typo, Float64), (:atomix, :add, missing), mandatory)
+        @test_throws ArgumentError validate(Dict(case => "not optional"))
+    end
+    for reason in ("", " ", nothing)
+        @test_throws ArgumentError validate(Dict(add => reason))
+    end
+    @test_throws TypeError validate([])
+end
+
 @testset "Default host implementation" begin
     backend = NewBackend()
 
