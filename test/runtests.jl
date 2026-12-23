@@ -2020,9 +2020,9 @@ KernelAbstractions.construct(
     static1(b) = mapped_indices!(b, 8)
     static2(b) = mapped_indices!(b, (8,), (16,))
     dynamic(b) = mapped_indices!(b)
-    @testset "$f" for f in (static1, static2, dynamic)
-        @test isconcretetype(only(Base.return_types(f, (FieldBackend,))))
-    end
+    @test @inferred(static1(FieldBackend(true))) isa KA.Kernel
+    @test @inferred(static2(FieldBackend(true))) isa KA.Kernel
+    @test @inferred(dynamic(FieldBackend(true))) isa KA.Kernel
     # every constructor goes through `construct`
     b = ConstructingBackend(true)
     @test static1(b) == (:constructed, KA.StaticSize{(8,)}(), KA.DynamicSize())
