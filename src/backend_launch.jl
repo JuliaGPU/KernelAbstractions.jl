@@ -118,14 +118,10 @@ function launch_tuple(obj::Kernel, args::Tuple; ndrange = nothing, workgroupsize
     # it would box the result)
     launch = @noinline select_launch(sizes_only(obj), workgroupsize, iterspace)
     T = narrow_index_type(backend(obj))
-    if launch === NDLaunch{T}()
-        # the common case, specialized statically
-        launch_kernel(obj, NDLaunch{T}(), ndrange, workgroupsize, iterspace, args)
-    else
-        # the other modes are rare: hide the callee from inference, so that it doesn't
-        # analyze the whole launch chain for each of them when compiling every kernel
-        Base.inferencebarrier(launch_kernel)(obj, launch, ndrange, workgroupsize, iterspace, args)
-    end
+    # every mode that can occur, as a union of at most four types that inference splits, so
+    # that each mode's launch is compiled statically (which `juliac --trim` requires)
+    launch = launch::Union{NDLaunch{T}, LinearLaunch{T}, NDLaunch{Int}, LinearLaunch{Int}}
+    launch_kernel(obj, launch, ndrange, workgroupsize, iterspace, args)
     return nothing
 end
 

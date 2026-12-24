@@ -75,8 +75,10 @@ padded iteration space with a single workgroup, as `launch_config` does.
 
 Throws an `ArgumentError` if the iteration space has more than `typemax(Int)` work-items.
 
-The result is not inferred concretely: launching with it takes a dynamic dispatch, unless
-the caller checks for the common case of an `NDLaunch{Int32}` (`NDLaunch{Int}` on PoCL) first.
+The result is not inferred concretely (except for one-dimensional spaces): to launch with
+it statically, assert that it is one of `NDLaunch{T}`, `LinearLaunch{T}`, `NDLaunch{Int}`
+and `LinearLaunch{Int}`, with `T = narrow_index_type(backend)`, a union that inference
+splits.
 """
 function select_launch(kernel::Kernel, workgroupsize, iterspace)
     b = backend(kernel)
