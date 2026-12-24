@@ -60,7 +60,8 @@ narrow_index_type(backend) = backend isa POCL.POCLBackend ? Int : Int32
 Choose how to launch `kernel` with the (possibly preliminary) iteration space `iterspace`
 and the given `workgroupsize` (`nothing` if it will be tuned), as returned by
 `launch_config`: an [`NDLaunch`](@ref) if the iteration space fits the grid of
-`backend(kernel)`, i.e. its per-dimension limits, and a [`LinearLaunch`](@ref) otherwise,
+`backend(kernel)`, i.e. its per-dimension limits, or has one dimension, and a
+[`LinearLaunch`](@ref) otherwise,
 both computing indices in `Int32` (`Int` on PoCL) if possible. A tuned workgroup of an
 iteration space with more than three dimensions only has work-items along the first three,
 so it is launched on the N-d grid only if these hold at least
@@ -74,8 +75,10 @@ padded iteration space with a single workgroup, as `launch_config` does.
 
 Throws an `ArgumentError` if the iteration space has more than `typemax(Int)` work-items.
 
-The result is not inferred concretely: launching with it takes a dynamic dispatch, unless
-the caller checks for the common case of an `NDLaunch{Int32}` (`NDLaunch{Int}` on PoCL) first.
+The result is not inferred concretely (except for one-dimensional spaces): to launch with
+it statically, assert that it is one of `NDLaunch{T}`, `LinearLaunch{T}`, `NDLaunch{Int}`
+and `LinearLaunch{Int}`, with `T = narrow_index_type(backend)`, a union that inference
+splits.
 """
 function select_launch(kernel::Kernel, workgroupsize, iterspace)
     b = backend(kernel)
@@ -117,6 +120,9 @@ function select_launch(
         end
         padded = map(mul_extent, blocks, items)
     end
+    # a 1-D space is launched along the grid's x-dimension either way, so the N-d launch is
+    # valid whenever the linear one is (and inference sees that only it can occur)
+    nd = N == 1 || nd
     if fits(T, padded)
         return nd ? NDLaunch{T}() : LinearLaunch{T}()
     elseif fits(Int, padded)
