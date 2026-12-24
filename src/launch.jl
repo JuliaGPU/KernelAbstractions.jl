@@ -59,9 +59,9 @@ narrow_index_type(backend) = backend isa POCL.POCLBackend ? Int : Int32
 
 Choose how to launch `kernel` with the (possibly preliminary) iteration space `iterspace`
 and the given `workgroupsize` (`nothing` if it will be tuned), as returned by
-`launch_config`: an [`NDLaunch`](@ref) if the iteration space fits the grid of
-`backend(kernel)`, i.e. its per-dimension limits, and a [`LinearLaunch`](@ref) otherwise,
-both computing indices in `Int32` (`Int` on PoCL) if possible. A tuned workgroup of an
+`launch_config`: an [`NDLaunch`](@ref) if the iteration space has one dimension or fits the
+grid of `backend(kernel)`, i.e. its per-dimension limits, and a [`LinearLaunch`](@ref)
+otherwise, both computing indices in `Int32` (`Int` on PoCL) if possible. A tuned workgroup of an
 iteration space with more than three dimensions only has work-items along the first three,
 so it is launched on the N-d grid only if these hold at least
 [`fold_threshold(backend)`](@ref fold_threshold) work-items.
@@ -99,10 +99,13 @@ function select_launch(
     # past three dimensions, an `NDLaunch` folds the later ones into the grid's z-dimension
     fold = N > 3 && length(max_dims) == 3
     nd = N <= length(max_dims) || fold
+    # both modes launch a 1-D space along the grid's x-dimension. always using the same one,
+    # even if it exceeds the limits, avoids compiling kernels for both
+    check_limits = nd && N != 1
     limits = nd_limits(max_dims, extent)
     grid = fold ? nd_grid : identity
     if groupsize === nothing
-        if nd
+        if check_limits
             # a tuned workgroup has at least one work-item per dimension, and one past the
             # third when folding, which is slow if the first three can't fill it
             nd = within(grid(extent), max_groups) &&
@@ -111,7 +114,7 @@ function select_launch(
         padded = tuned_padded(extent, max_items, nd ? limits : ())
     else
         blocks, items, _ = NDIteration.partition(extent, groupsize)
-        if nd
+        if check_limits
             nd = within(items, limits) && within(grid(blocks), max_groups) &&
                 prod(items) <= max_items
         end

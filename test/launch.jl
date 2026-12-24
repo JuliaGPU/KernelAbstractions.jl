@@ -298,7 +298,12 @@ function select_launch_testsuite()
         # unless that exceeds the per-dimension limits
         @test select((100, 100_000)) === LinearLaunch{Int32}()
         @test select((1, 1, 5000), (1, 1, 128)) === LinearLaunch{Int32}()
-        @test select((10,), (2048,)) === LinearLaunch{Int32}()
+        # (except along a single dimension, which both launch on the grid's x-dimension)
+        @test select((10,), (2048,)) === NDLaunch{Int32}()
+        @test select((2^31 + 5,)) === NDLaunch{Int}()
+        # (whose tuned size is limited along that dimension)
+        @test select((2^31 - 64,); max_dims = (64, 64, 64), max_groups = (2^25 - 1, 1, 1)) ===
+            NDLaunch{Int32}()
         @test select((64, 64), (64, 64)) === LinearLaunch{Int32}()
         # tuning respects the per-dimension limits
         @test select((1, 1, 5000)) === NDLaunch{Int32}()
