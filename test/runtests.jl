@@ -505,6 +505,19 @@ end
     end
 end
 
+# with a size that isn't a constant, the kernel's type is only known at run time. looking it up
+# is cheap, but building an incomplete `Kernel{...}` type takes µs and allocates over 1 KiB
+@testset "Kernel construction with a dynamic size" begin
+    mod = @eval module $(gensym())
+    using KernelAbstractions
+    @kernel function sized!(A)
+        @inbounds A[@index(Global)] = 1
+    end
+    construct(backend, size) = sized!(backend, size)
+    end
+    @test allocated(mod.construct, CPU(), 64) <= 512
+end
+
 # launching a compiled kernel doesn't allocate
 @testset "POCL launch allocations" begin
     mod = @eval module $(gensym())
