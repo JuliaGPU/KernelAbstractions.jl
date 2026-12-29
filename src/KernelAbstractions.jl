@@ -666,7 +666,7 @@ function construct(
     ) where {B <: Backend, S <: _Size, NDRange <: _Size, XPUName}
     # passed on unconverted, so that the backend rejects widths it doesn't offer
     options = sub_group_size === nothing ? (;) : (; sub_group_size)
-    return Kernel{B, S, NDRange, XPUName}(backend, xpu_name, options)
+    return Kernel{B, S, NDRange, XPUName, typeof(options)}(backend, xpu_name, options)
 end
 
 ###
