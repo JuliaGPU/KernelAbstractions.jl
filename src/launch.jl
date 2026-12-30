@@ -141,11 +141,12 @@ tuned without releasing them. Look it up with `tuning`.
 """
 fold_threshold(backend) = 64
 
-# Values tuned per backend, like `fold_threshold`, are looked up with `tuning(hook, backend)`,
-# hidden from inference. The backends' packages precompile launches, and code that depends on
-# a hook's generic method is invalidated when the extension that adds the backend's method
-# is loaded.
-tuning(hook, backend) = Base.inferencebarrier(hook)(backend)::tuning_type(hook)
+# Values tuned per backend, like `fold_threshold`, are looked up with `tuning(hook, backend)`.
+# This used to hide the call from inference, as the backends' packages precompile launches,
+# and code that depends on a hook's generic method is invalidated when the extension that
+# adds the backend's method is loaded. But programs that `juliac --trim` builds can't make
+# dynamic calls, so the call is visible; the result is still asserted.
+tuning(hook, backend) = hook(backend)::tuning_type(hook)
 tuning_type(::typeof(fold_threshold)) = Int
 
 # arithmetic on the extents of an iteration space, which has to fit an `Int`

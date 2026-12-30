@@ -1,8 +1,12 @@
 import MacroTools: splitdef, combinedef, isexpr, postwalk
 
-# The size a kernel is constructed with, as a type parameter
+# The size a kernel is constructed with, as a type parameter. A size from a constant (e.g.
+# `kernel(backend, 64)`) is returned as a value of known type, not as a constant: passing
+# the constant on to `construct` makes inference lose the size's type parameter when the
+# backend isn't a constant too (constant propagation then gives a less precise result than
+# inferring the call with the argument's type).
 constructor_size(size::_Size) = size
-constructor_size(size) = StaticSize(size)
+constructor_size(size) = Base.compilerbarrier(:const, StaticSize(size))
 
 # Whether `value` is what the global `name` of `mod` is bound to
 is_global_binding(mod::Module, name::Symbol, @nospecialize(value)) =
