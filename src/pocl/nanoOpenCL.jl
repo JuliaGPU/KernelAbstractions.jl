@@ -1328,9 +1328,9 @@ mutable struct Kernel
     const id::cl_kernel
     # kernel arguments are state of the kernel object, see `call`
     const lock::ReentrantLock
-    # the host-kernel handles of this kernel (under `lock`), and the one used last
-    const host_kernels::Vector{HostKernelHandle}
-    @atomic host_kernel::Union{Nothing, HostKernelHandle}
+    # the host-kernel handles of this kernel. launches look them up without `lock`, so
+    # published vectors are never changed: a new handle replaces the vector, under `lock`
+    @atomic host_kernels::Vector{HostKernelHandle}
     # whether a launch had partial work-groups (see `KA.split_launch`)
     @atomic launched_partial::Bool
 
@@ -1353,7 +1353,7 @@ mutable struct Kernel
         kernel = try
             work_group_size = get(CL_KERNEL_WORK_GROUP_SIZE)
             new(
-                k, ReentrantLock(), HostKernelHandle[], nothing, false, work_group_size,
+                k, ReentrantLock(), HostKernelHandle[], false, work_group_size,
                 get(CL_KERNEL_PREFERRED_WORK_GROUP_SIZE_MULTIPLE),
                 get(CL_KERNEL_PRIVATE_MEM_SIZE, cl_ulong), work_group_size, ExceptionSite[]
             )
