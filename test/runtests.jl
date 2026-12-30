@@ -2017,6 +2017,43 @@ end
     end
 end
 
+@testset "Launch modes compiled for every kernel" begin
+    KA = KernelAbstractions
+    @kernel new_kernel!(A) = @inbounds A[@index(Global)] = 1
+    kernel = new_kernel!(StaticBackend())
+    launch(A, ndrange) = kernel(A; ndrange)
+    # the modes for which inferring a launch of the kernel also infers `launch_kernel`
+    function inferred_modes(ndrange)
+        code_typed(launch, Tuple{Array{Int, length(ndrange)}, typeof(ndrange)})
+        sigs = [mi.specTypes.parameters for m in methods(KA.launch_kernel) for mi in Base.specializations(m)]
+        return Set(
+            sig[3] for sig in sigs
+                if sig[2] === typeof(kernel) && Tuple{Array{Int, length(ndrange)}} in sig
+        )
+    end
+    ND, Linear = KA.NDLaunch, KA.LinearLaunch
+    # whether looking up a tuned value doesn't take a dynamic call
+    function static_tuning()
+        ci, _ = only(code_typed(KA.tuning, Tuple{typeof(KA.fold_threshold), StaticBackend}))
+        return !any(stmt -> Meta.isexpr(stmt, :call), ci.code)
+    end
+    # only the common one, as every mode takes time to compile
+    @test inferred_modes((8,)) == Set([ND{Int32}])
+    @test inferred_modes((8, 8)) == Set([ND{Int32}])
+    # loading an extension that adds a method shouldn't invalidate launches
+    @test !static_tuning()
+    # programs built by `juliac --trim` can't make dynamic calls
+    @eval KA __juliac_trim__() = true
+    try
+        @test Base.invokelatest(inferred_modes, (8,)) == Set([ND{Int32}, ND{Int}])
+        @test Base.invokelatest(inferred_modes, (8, 8)) ==
+            Set([ND{Int32}, Linear{Int32}, ND{Int}, Linear{Int}])
+        @test Base.invokelatest(static_tuning)
+    finally
+        @eval KA __juliac_trim__() = false
+    end
+end
+
 @testset "Deprecated GPU alias" begin
     @test KernelAbstractions.GPU === KernelAbstractions.Backend
     @test CPU() isa KernelAbstractions.GPU

@@ -123,8 +123,10 @@ function launch_tuple(obj::Kernel, args::Tuple; ndrange = nothing, workgroupsize
         launch_kernel(obj, NDLaunch{T}(), ndrange, workgroupsize, iterspace, args)
     else
         # the other modes are rare: hide the callee from inference, so that it doesn't
-        # analyze the whole launch chain for each of them when compiling every kernel
-        Base.inferencebarrier(launch_kernel)(obj, launch, ndrange, workgroupsize, iterspace, args)
+        # analyze the whole launch chain for each of them when compiling every kernel. in
+        # trimmed programs, the call isn't hidden, and inference has to know every mode
+        launch = launch::Union{NDLaunch{T}, LinearLaunch{T}, NDLaunch{Int}, LinearLaunch{Int}}
+        hide_callee(launch_kernel)(obj, launch, ndrange, workgroupsize, iterspace, args)
     end
     return nothing
 end

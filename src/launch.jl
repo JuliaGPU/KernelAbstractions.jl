@@ -54,6 +54,14 @@ narrow_index_type(backend) = backend isa POCL.POCLBackend ? Int : Int32
 
 ## host side
 
+# JuliaC redefines this function to return `true` in programs built by `juliac --trim`, on
+# Julia 1.14+ (JuliaLang/JuliaC.jl#239)
+__juliac_trim__() = false
+
+# `f`, hidden from inference so that calling it is a dynamic call. trimmed programs can't make
+# those, so there the call is static.
+@inline hide_callee(f::F) where {F} = __juliac_trim__() ? f : Base.inferencebarrier(f)
+
 """
     select_launch(kernel::Kernel, workgroupsize, iterspace)::Union{LinearLaunch, NDLaunch}
 
@@ -148,7 +156,7 @@ fold_threshold(backend) = 64
 # hidden from inference. The backends' packages precompile launches, and code that depends on
 # a hook's generic method is invalidated when the extension that adds the backend's method
 # is loaded.
-tuning(hook, backend) = Base.inferencebarrier(hook)(backend)::tuning_type(hook)
+tuning(hook, backend) = hide_callee(hook)(backend)::tuning_type(hook)
 tuning_type(::typeof(fold_threshold)) = Int
 
 # arithmetic on the extents of an iteration space, which has to fit an `Int`
