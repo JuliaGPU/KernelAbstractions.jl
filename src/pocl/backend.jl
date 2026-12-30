@@ -164,7 +164,7 @@ function KI.copyto!(backend::POCLBackend, A, B)
     return A
 end
 
-KI.functional(::POCLBackend) = true
+KI.functional(::POCLBackend) = "cl_khr_il_program" in cl.device().extensions
 KA.pagelock!(::POCLBackend, x) = nothing
 # its work-items are iterations of a loop, which is faster than dividing for any group size
 KA.fold_threshold(::POCLBackend) = 1
