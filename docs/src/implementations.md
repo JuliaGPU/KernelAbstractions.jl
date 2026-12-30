@@ -115,8 +115,9 @@ and tune the workgroup size with
 [`launch_workgroupsize`](@ref KernelAbstractions.launch_workgroupsize), as the generic
 launch in `src/backend_launch.jl` does.
 
-Packages that customize the iteration space (with a custom `partition` and `expand`)
-don't need to do anything for these launches: the index functions only compute the global
+Packages that customize the iteration space (with a custom `partition` and `expand`, see
+[Custom iteration spaces](@ref custom_iteration_spaces)) don't need to do anything for these
+launches: the index functions only compute the global
 index directly for the iteration spaces KernelAbstractions creates itself, and call
 `expand`, `in` and `linear_index` otherwise.
 

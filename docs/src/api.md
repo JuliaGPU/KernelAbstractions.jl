@@ -85,6 +85,22 @@ KernelAbstractions.backend
 foreach_index
 ```
 
+## [Custom iteration spaces](@id custom_iteration_spaces)
+
+A package can launch kernels over an iteration space of its own, for example a list of
+indices, by passing an `ndrange` of its own type and extending the functions below for
+that type and for the mapping of its [`NDRange`](@ref KernelAbstractions.NDIteration.NDRange).
+They are public, but not exported. See [`NDRange`](@ref KernelAbstractions.NDIteration.NDRange)
+for the methods a custom iteration space has to define.
+
+```@docs
+KernelAbstractions.partition
+KernelAbstractions.cartesian
+KernelAbstractions.NDIteration.NDRange
+KernelAbstractions.NDIteration.expand
+KernelAbstractions.NDIteration.linear_index
+```
+
 ## Reflection
 
 To look at the code a backend actually generates, wrap a kernel launch in one of the
@@ -110,17 +126,14 @@ The functionalities in this section are considered internal and not part of the 
 They are only documented here for developers and contributors of `KernelAbstractions.jl`, but should not be used by end users (and if they do, they should expect breakage without notice).
 
 ```@docs
-KernelAbstractions.partition
 KernelAbstractions.@context
 KernelAbstractions.argconvert
 KernelAbstractions.NDIteration.DynamicSize
 KernelAbstractions.NDIteration.StaticSize
-KernelAbstractions.NDIteration.NDRange
 KernelAbstractions.NDIteration.StaticOffset
 KernelAbstractions.NDIteration.DynamicOffset
 KernelAbstractions.NDIteration.extents
 KernelAbstractions.NDIteration.offsets
-KernelAbstractions.NDIteration.linear_index
 KernelAbstractions.LinearLaunch
 KernelAbstractions.NDLaunch
 KernelAbstractions.select_launch
