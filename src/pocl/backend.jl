@@ -169,6 +169,10 @@ KA.pagelock!(::POCLBackend, x) = nothing
 # its work-items are iterations of a loop, which is faster than dividing for any group size
 KA.fold_threshold(::POCLBackend) = 1
 
+# PoCL executes every sub-group reduction and shuffle as a work-group barrier, so
+# `@groupreduce` is faster in local memory alone
+KA.kernel_subgroups(::KA.Kernel{POCLBackend}) = nothing
+
 KI.get_backend(::Array) = POCLBackend()
 # VERSION >= v"1.11"
 @static if isdefined(Core, :Memory)
