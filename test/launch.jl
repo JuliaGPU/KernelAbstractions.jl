@@ -192,6 +192,29 @@ function launch_testsuite(backend, AT; launcher = default_launcher, skip_tests =
         end
     end
 
+    # compiling a kernel doesn't run it, and the launch that follows works as usual
+    @testset "compile" begin
+        for shape in ((8,), (0,), (5, 7), (5, 0), (3, 4, 0))
+            A = AT(zeros(Int, max.(shape, 1)))
+            kernel = launch_unsafe!(backend())
+            @test KernelAbstractions.compile(kernel, A; ndrange = shape) === nothing
+            synchronize(backend())
+            @test all(iszero, Array(A))
+            launcher(kernel, A; ndrange = size(A))
+            synchronize(backend())
+            @test Array(A) == LinearIndices(A)
+        end
+        # with static sizes, which don't take an ndrange
+        A = AT(zeros(Int, 5, 7))
+        kernel = launch_unsafe!(backend(), (2, 4), (5, 7))
+        @test KernelAbstractions.compile(kernel, A) === nothing
+        @test KernelAbstractions.compile(launch_unsafe!(backend(), (2, 4)), A; ndrange = (5, 0)) === nothing
+        synchronize(backend())
+        @test all(iszero, Array(A))
+        # the arguments are checked like those of a launch
+        @test_throws ErrorException KernelAbstractions.compile(kernel, A; ndrange = (5, 6))
+    end
+
     @testset "unsafe_indices" begin
         for (shape, wgs) in (((37,), 8), ((33, 7), (8, 4)), ((9, 5, 3), (4, 2, 2)), ((9, 5), nothing))
             A = AT(zeros(Int, shape))
