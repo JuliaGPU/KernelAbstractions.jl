@@ -54,14 +54,22 @@ narrow_index_type(backend) = backend isa POCL.POCLBackend ? Int : Int32
 
 ## host side
 
+# JuliaC redefines this function to return `true` in programs built by `juliac --trim`, on
+# Julia 1.14+ (JuliaLang/JuliaC.jl#239)
+__juliac_trim__() = false
+
+# `f`, hidden from inference so that calling it is a dynamic call. trimmed programs can't make
+# those, so there the call is static.
+@inline hide_callee(f::F) where {F} = __juliac_trim__() ? f : Base.inferencebarrier(f)
+
 """
     select_launch(kernel::Kernel, workgroupsize, iterspace)::Union{LinearLaunch, NDLaunch}
 
 Choose how to launch `kernel` with the (possibly preliminary) iteration space `iterspace`
 and the given `workgroupsize` (`nothing` if it will be tuned), as returned by
-`launch_config`: an [`NDLaunch`](@ref) if the iteration space fits the grid of
-`backend(kernel)`, i.e. its per-dimension limits, and a [`LinearLaunch`](@ref) otherwise,
-both computing indices in `Int32` (`Int` on PoCL) if possible. A tuned workgroup of an
+`launch_config`: an [`NDLaunch`](@ref) if the iteration space has one dimension or fits the
+grid of `backend(kernel)`, i.e. its per-dimension limits, and a [`LinearLaunch`](@ref)
+otherwise, both computing indices in `Int32` (`Int` on PoCL) if possible. A tuned workgroup of an
 iteration space with more than three dimensions only has work-items along the first three,
 so it is launched on the N-d grid only if these hold at least
 [`fold_threshold(backend)`](@ref fold_threshold) work-items.
@@ -99,10 +107,13 @@ function select_launch(
     # past three dimensions, an `NDLaunch` folds the later ones into the grid's z-dimension
     fold = N > 3 && length(max_dims) == 3
     nd = N <= length(max_dims) || fold
+    # both modes launch a 1-D space along the grid's x-dimension. always using the same one,
+    # even if it exceeds the limits, avoids compiling kernels for both
+    check_limits = nd && N != 1
     limits = nd_limits(max_dims, extent)
     grid = fold ? nd_grid : identity
     if groupsize === nothing
-        if nd
+        if check_limits
             # a tuned workgroup has at least one work-item per dimension, and one past the
             # third when folding, which is slow if the first three can't fill it
             nd = within(grid(extent), max_groups) &&
@@ -111,7 +122,7 @@ function select_launch(
         padded = tuned_padded(extent, max_items, nd ? limits : ())
     else
         blocks, items, _ = NDIteration.partition(extent, groupsize)
-        if nd
+        if check_limits
             nd = within(items, limits) && within(grid(blocks), max_groups) &&
                 prod(items) <= max_items
         end
@@ -145,7 +156,7 @@ fold_threshold(backend) = 64
 # hidden from inference. The backends' packages precompile launches, and code that depends on
 # a hook's generic method is invalidated when the extension that adds the backend's method
 # is loaded.
-tuning(hook, backend) = Base.inferencebarrier(hook)(backend)::tuning_type(hook)
+tuning(hook, backend) = hide_callee(hook)(backend)::tuning_type(hook)
 tuning_type(::typeof(fold_threshold)) = Int
 
 # arithmetic on the extents of an iteration space, which has to fit an `Int`
