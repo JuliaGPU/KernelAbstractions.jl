@@ -73,26 +73,28 @@ This image is free of artifacts.
 ## Supported operations
 
 `@atomic` is lowered to the atomic intrinsics of the backend in use, so which
-operations and element types work depends on the backend. The following are
-supported on every backend that reports `KernelAbstractions.supports_atomics(backend) == true`:
+operations and element types work depends on the backend. If
+`KernelAbstractions.supports_atomics(backend)` returns `true`, addition and
+compare-and-swap (`@atomicreplace`) work on 32-bit integers and floats in global memory.
+Most backends support all of the following operations on these types.
 
-| Operation                                      | `Int32`, `UInt32`, `Int64`, `UInt64` | `Float32`, `Float64`[^1] |
-|:-----------------------------------------------|:------------------------------------:|:------------------------:|
-| `@atomic A[i]`, `@atomic A[i] = x`             | ✓                                    | ✓                        |
-| `@atomicswap A[i] = x`                         | ✓                                    | ✓                        |
-| `@atomic A[i] += x`, `@atomic A[i] -= x`       | ✓                                    | ✓                        |
-| `@atomic A[i] &= x`, `@atomic A[i] \|= x`, `@atomic A[i] ⊻= x` | ✓                     |                          |
-| `@atomic max(A[i], x)`, `@atomic min(A[i], x)` | ✓                                    | ✓                        |
-| `@atomicreplace A[i] expected => desired`      | ✓                                    | ✓                        |
+| Operation                                      | `Int32`, `UInt32` | `Float32` |
+|:-----------------------------------------------|:-----------------:|:---------:|
+| `@atomic A[i]`, `@atomic A[i] = x`             | ✓                 | ✓         |
+| `@atomicswap A[i] = x`                         | ✓                 | ✓         |
+| `@atomic A[i] += x`, `@atomic A[i] -= x`       | ✓                 | ✓         |
+| `@atomic A[i] &= x`, `@atomic A[i] \|= x`, `@atomic A[i] ⊻= x` | ✓  |           |
+| `@atomic max(A[i], x)`, `@atomic min(A[i], x)` | ✓                 | ✓         |
+| `@atomicreplace A[i] expected => desired`      | ✓                 | ✓         |
 
-[^1]: `Float64` additionally requires `KernelAbstractions.supports_float64(backend) == true`.
+Support for atomics on `Int64`, `UInt64` and `Float64` depends on the backend.
+Even if both `supports_atomics` and `supports_float64` return `true`, the backend
+may lack 64-bit atomics.
 
-Not every backend has a native instruction for every entry in this table; for
-example, CUDA has no floating-point atomic `max`/`min`. Atomix 1.2.1 and later,
-which KernelAbstractions requires, fill those gaps with a compare-and-swap loop, so
-the operations above work everywhere, but expect the emulated ones to be slower
-under contention. Other update functions, `@atomic f(A[i], x)` for an arbitrary
-binary `f`, take the same compare-and-swap path.
+Not every backend has a native instruction for every entry in this table. For example,
+CUDA has no floating-point atomic `max`/`min`. Atomix typically fills those gaps with a
+compare-and-swap loop, which is slower under contention. Other update functions,
+`@atomic f(A[i], x)` for an arbitrary binary `f`, take the same compare-and-swap path.
 
 A memory ordering such as `@atomic :monotonic A[i] += x` is accepted everywhere.
 On the CPU backend it is honored throughout; on GPU backends the read-modify-write
