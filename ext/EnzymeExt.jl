@@ -34,7 +34,8 @@ import KernelAbstractions:
     __groupindex,
     __validindex,
     Backend,
-    synchronize
+    synchronize,
+    GPUCompiler
 
 function EnzymeCore.compiler_job_from_backend(
         b::Backend,
