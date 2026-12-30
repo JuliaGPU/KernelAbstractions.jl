@@ -318,7 +318,7 @@ end
 
 An exception thrown during kernel execution on device `dev`, by the work-item with global id
 `item`. If the debug level is 1 or higher (see Julia's `-g` option), `site` describes what was
-thrown: the exception's name, the reason, and at debug level 2 a backtrace.
+thrown: the exception's name, the reason, and a backtrace.
 """
 struct KernelException <: Exception
     dev::cl.Device
@@ -331,20 +331,17 @@ function Base.showerror(io::IO, err::KernelException)
     if site === nothing
         print(
             io, "KernelException: exception thrown during kernel execution on work-item ",
-            err.item, " of device ", err.dev.name
+            err.item, " of device ", err.dev.name,
+            "\nRun Julia on debug level 1 for more details."
         )
         return
     end
     print(io, "KernelException: ", site.name, " during kernel execution on work-item ", err.item)
     isempty(site.reason) || print(io, ": ", site.reason)
-    return if isempty(site.frames)
-        print(io, "\nRun Julia on debug level 2 for a device stack trace.")
-    else
-        print(io, "\nStacktrace:")
-        for (i, frame) in enumerate(site.frames)
-            print(io, "\n [", i, "] ", frame.func, " at ", frame.file, ":", frame.line)
-        end
-    end
+    GPUCompiler.show_backtrace(io, site)
+    # throw sites only have an id of their own at level 2
+    isempty(site.callers) || print(io, "\nRun Julia on debug level 2 to tell these apart.")
+    return
 end
 
 # queue-fallback exception storage is per task, since each task waits for its launches. it

@@ -37,6 +37,7 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 oneAPI = "8f75cd03-7ff8-4ecb-9b8f-daf728133b1b"
 
 [sources]
+GPUCompiler = {url = "https://github.com/JuliaGPU/GPUCompiler.jl", rev = "tb/exception-backtraces"}
 KernelInterface = {path = "lib/KernelInterface"}
 
 [extensions]
@@ -53,7 +54,7 @@ AMDGPU = "2"
 Adapt = "0.4, 1.0, 2.0, 3.0, 4"
 Atomix = "1.5"
 EnzymeCore = "0.8.25"
-GPUCompiler = "2.25"
+GPUCompiler = "2.34"
 GPUToolbox = "3.6"
 KernelInterface = "0.5"
 LLVM = "10"

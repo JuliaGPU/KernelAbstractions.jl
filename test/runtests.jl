@@ -1137,10 +1137,15 @@ end
 
 @testset "POCL exception reports" begin
     exception_kernel!(A) = (A[POCL.get_global_id() + 4] = 1; return)
-    function report(debug_level)
+    function exception_kernel2!(A)
+        A[POCL.get_global_id() + 4] = 1
+        A[POCL.get_global_id() + 5] = 2
+        return
+    end
+    function report(debug_level, kernel! = exception_kernel!)
         # in many work-groups, which all throw
         err = try
-            @opencl global_size = 64 local_size = 1 debug_level exception_kernel!(zeros(Int, 4))
+            @opencl global_size = 64 local_size = 1 debug_level kernel!(zeros(Int, 4))
         catch err
             err
         end
@@ -1152,10 +1157,18 @@ end
     out = report(1)
     @test startswith(out, "KernelException: BoundsError during kernel execution on work-item")
     @test occursin("Out-of-bounds array access", out)
-    out = report(2)
-    @test occursin("Stacktrace:", out)
-    @test occursin("throw_boundserror", out)
-    @test occursin("exception_kernel!", out)
+    for debug_level in (1, 2)
+        out = report(debug_level)
+        @test occursin("Stacktrace:", out)
+        @test occursin("throw_boundserror", out)
+        @test occursin("exception_kernel!", out)
+    end
+
+    # when there are several places it can come from, only level 2 knows which one it was
+    out = report(1, exception_kernel2!)
+    @test count("exception_kernel2! at", out) == 2
+    @test endswith(out, "Run Julia on debug level 2 to tell these apart.")
+    @test count("exception_kernel2! at", report(2, exception_kernel2!)) == 1
 end
 
 # throw sites cost little or no stack per work-item. this kernel's largest work-group used to
