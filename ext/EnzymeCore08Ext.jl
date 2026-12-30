@@ -5,7 +5,8 @@ split_mode(config, ModifiedBetween) =
 _unwrap_const_type(arg) = arg
 _unwrap_const_type(arg::Const{<:Type}) = arg.val
 _rewrap_const_type(arg) = arg
-_rewrap_const_type(::Type{T}) where {T} = Const{Type{T}}(T)
+# (not `Const{Type{T}}`, which Enzyme doesn't support on Julia 1.14, see `EnzymeCore.TypeEgal`)
+_rewrap_const_type(::Type{T}) where {T} = Const(T)
 
 function fwd(ctx, config, f, args...)
     # no argument is `@Const`: the kernel's own arguments are wrapped in annotations
@@ -30,7 +31,7 @@ end
     f = kernel.f
     fwd_kernel = similar(kernel, fwd)
 
-    # `Const{Type{T}}` is not a bitstype, so it cannot be passed to kernels.
+    # A `Const` of a type is not a bitstype, so it cannot be passed to kernels.
     # Pass the type itself, and re-wrap it as `Const` in the kernel (`fwd`).
     args = map(_unwrap_const_type, args)
     return fwd_kernel(config, f, args...; ndrange, workgroupsize)
