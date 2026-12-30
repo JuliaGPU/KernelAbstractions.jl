@@ -46,6 +46,11 @@ jobs:
             arch: arm64
           - os: macOS-15
             arch: x64
+        include:
+          # the upcoming release, including its release candidates
+          - version: '~1.14.0-0'
+            os: ubuntu-24.04
+            arch: x64
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3

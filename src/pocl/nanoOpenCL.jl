@@ -1490,12 +1490,15 @@ function enqueue_kernel(
     )
     work_dim = length(global_work_size)
 
+    # allocated on the stack, which takes a single `Ref` that is only passed to inlined calls:
+    # LLVM merges the loads of one `Ref` per return into a load through a phi, and Julia
+    # doesn't stack-allocate objects that a phi refers to.
+    ret_event = Ref{cl_event}()
+
     if global_work_offset === nothing && local_work_size !== nothing && !rng_state && work_dim <= 3
         if length(local_work_size) != work_dim
             throw(ArgumentError("global_work_size and local_work_size have differing dims"))
         end
-        # inlined, so that `ret_event` can be allocated on the stack
-        ret_event = Ref{cl_event}()
         @inline clEnqueueNDRangeKernel(
             queue(), k, cl_uint(work_dim),
             work_size(global_work_size), work_size(local_work_size), ret_event
@@ -1560,9 +1563,8 @@ function enqueue_kernel(
 
     n_events = cl_uint(0)
     wait_event_ids = C_NULL
-    ret_event = Ref{cl_event}()
 
-    clEnqueueNDRangeKernel(
+    @inline clEnqueueNDRangeKernel(
         queue(), k, cl_uint(work_dim), goffset, gsize, lsize,
         n_events, wait_event_ids, ret_event
     )
