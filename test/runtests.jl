@@ -525,10 +525,11 @@ end
     using KernelAbstractions: @kernel, @index
     kernel(A) = (A[POCL.get_global_id()] = 1; return)
     compiler_config(dev) = POCL.compiler_config(dev; name = nothing)
-    # `tt` is only specialized on as a type parameter
-    clfunction(::Type{TT}) where {TT} = POCL.clfunction(kernel, TT; name = nothing)
-    kernel_function(::Type{TT}) where {TT} =
-        KernelAbstractions.KernelInterface.kernel_function(POCL.POCLBackend(), kernel, TT)
+    # these take the kernel's argument rather than its type: `allocated` isn't always
+    # specialized on the value of a type, and then counts the box of the result too
+    clfunction(::T) where {T} = POCL.clfunction(kernel, Tuple{T}; name = nothing)
+    kernel_function(::T) where {T} =
+        KernelAbstractions.KernelInterface.kernel_function(POCL.POCLBackend(), kernel, Tuple{T})
     function launch_tuple(kernel, A, info)
         event = POCL.launch_tuple(kernel, (A,), info; global_size = (4,), local_size = (4,))
         wait(event)
@@ -549,20 +550,20 @@ end
     # these allocate on Julia 1.10, and those that look up compiled code in GPUCompiler on 1.11
     skip = VERSION < v"1.11"
     skip_lookup = VERSION < v"1.12"
-    tt = Tuple{typeof(POCL.clconvert(zeros(Int, 4)))}
+    A = zeros(Int, 4)
+    arg = POCL.clconvert(A)
     @test allocated(mod.compiler_config, POCL.device()) == 0 skip = skip
-    @test allocated(mod.clfunction, tt) == 0 skip = skip_lookup
-    @test allocated(mod.kernel_function, tt) == 0 skip = skip_lookup
+    @test allocated(mod.clfunction, arg) == 0 skip = skip_lookup
+    @test allocated(mod.kernel_function, arg) == 0 skip = skip_lookup
 
     # neither does waiting for the kernel, also when it takes long enough for the wait to
     # involve a completion callback (except on 1.11, and to shield it from task cancellation
     # on 1.14+)
     skip_wait = VERSION < v"1.12" || isdefined(Base, :CANCEL_TOKEN)
-    A = zeros(Int, 4)
     info = POCL.exception_info()
     GC.@preserve info begin
         info_ptr = Base.unsafe_convert(Ptr{POCL.ExceptionInfo_st}, info)
-        kernel = mod.clfunction(tt)
+        kernel = mod.clfunction(arg)
         mod.launch_tuple(kernel, A, info_ptr)
         @test all(==(1), A)
         @test allocated(mod.launch_tuple, kernel, A, info_ptr) == 0 skip = skip_wait
