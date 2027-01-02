@@ -17,6 +17,11 @@ struct AdaptWrapper{T}
 end
 Adapt.@adapt_structure AdaptWrapper
 
+@eval @kernel function interpolated_module_kernel(a)
+    I = @index(Global, Linear)
+    a[I] = $(Base).abs(-1)
+end
+
 function unittest_testsuite(Backend, backend_str, backend_mod, BackendArrayT; skip_tests = Set{String}())
     @conditional_testset "partition" skip_tests begin
         backend = Backend()
@@ -423,6 +428,13 @@ function unittest_testsuite(Backend, backend_str, backend_mod, BackendArrayT; sk
     @testset "No CPU kernel" begin
         A = KernelAbstractions.zeros(Backend(), Int64, 1024)
         context_kernel(Backend())(A, ndrange = size(A))
+        synchronize(Backend())
+        @test all((a) -> a == 1, Array(A))
+    end
+
+    @testset "Module interpolated into a kernel" begin
+        A = KernelAbstractions.zeros(Backend(), Int64, 1024)
+        interpolated_module_kernel(Backend())(A, ndrange = size(A))
         synchronize(Backend())
         @test all((a) -> a == 1, Array(A))
     end

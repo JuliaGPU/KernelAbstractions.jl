@@ -65,8 +65,7 @@ end
 end
 
 # A kernel whose `@localmem` was expanded before `@kernel` saw it, as tools that generate
-# kernels (e.g. ParallelStencil.jl) do. `@kernel` copies the definition with `deepcopy`,
-# which fails for expansions that contain a module.
+# kernels (e.g. ParallelStencil.jl) do.
 const pre_expanded_localmem = macroexpand(@__MODULE__, :(KernelAbstractions.@localmem Int (16,)))
 @eval @kernel function localmem_pre_expanded(A)
     i = @index(Local, Linear)

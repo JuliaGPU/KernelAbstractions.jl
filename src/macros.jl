@@ -52,7 +52,7 @@ function __kernel(expr, __source__::LineNumberNode, __module__::Module, force_in
         constargs[i] = false
     end
 
-    def_gpu = deepcopy(def)
+    def_gpu = copy(def)
     def_gpu[:name] = gpu_name = Symbol(:gpu_, name)
     # a kernel returns `nothing` anyway, but a `ConstArgs` query returns its mask
     delete!(def_gpu, :rtype)
